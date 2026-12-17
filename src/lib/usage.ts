@@ -29,6 +29,8 @@ export type PeriodSummary = {
   p95Median: number | null;
 };
 
+export type DayPoint = { date: string; value: number | null };
+
 export type PeriodDelta = {
   errorRate: number | null;
   p95Median: number | null;
@@ -75,6 +77,7 @@ export type DashboardData = {
   };
   quality: QualityIssue[];
   summary: PeriodSummary & { delta: PeriodDelta };
+  trend: { date: string; errorRate: number | null; p95: number | null; cost: number }[];
   insights: Insight[];
   services: ServiceSummary[];
   rows: UsageRow[];
@@ -343,6 +346,14 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
 
   const insights = serviceSummaries.flatMap((s) => (s.insight.kind === "degrading" ? [s.insight] : []));
 
+  // Daily series for the scoped set, for hero/KPI charts (null p95 stays null).
+  const trendDates = [...new Set(filtered.map((r) => r.date))].sort();
+  const trend = trendDates.map((date) => {
+    const day = filtered.filter((r) => r.date === date);
+    const s = summarize(day);
+    return { date, errorRate: day.length ? s.errorRate : null, p95: s.p95Median, cost: s.cost };
+  });
+
   return {
     meta: {
       dateFrom,
@@ -355,6 +366,7 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
     },
     quality: issues,
     summary: { ...summary, delta: prior },
+    trend,
     insights,
     services: serviceSummaries,
     rows: filtered,

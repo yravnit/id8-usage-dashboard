@@ -29,7 +29,7 @@ function fmtPct(rate: number, digits = 2): string {
 
 function fmtDelta(delta: number | null, format: (n: number) => string): string {
   if (delta === null || !Number.isFinite(delta)) return "no prior period";
-  const sign = delta > 0 ? "+" : delta < 0 ? "-" : "";
+  const sign = delta > 0 ? "↑ +" : delta < 0 ? "↓ −" : "";
   return `${sign}${format(Math.abs(delta))} vs prior`;
 }
 
@@ -42,44 +42,69 @@ function humanRange(from: string, to: string): string {
   return `${fmtDate(from)} to ${fmtDate(to)}`;
 }
 
-function Sparkline({ rows, field, label, onset }: { rows: UsageRow[]; field: "errorRate" | "p95"; label: string; onset?: string }) {
-  const points = rows.map((r) => {
-    if (field === "errorRate") return r.requests > 0 ? r.errors / r.requests : null;
-    return r.p95Ms;
-  });
-  const values = points.filter((v): v is number => v !== null);
-  if (rows.length < 2 || values.length < 2) return <p className="spark-empty">Not enough data</p>;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+type ChartVariant = "hero" | "card";
+
+function AreaChart({
+  values,
+  dates,
+  label,
+  onsetIndex,
+  variant,
+}: {
+  values: (number | null)[];
+  dates: string[];
+  label: string;
+  onsetIndex?: number;
+  variant: ChartVariant;
+}) {
+  const present = values.filter((v): v is number => v !== null);
+  if (values.length < 2 || present.length < 2) return <p className="spark-empty">Not enough data</p>;
+  const w = variant === "hero" ? 520 : 300;
+  const h = variant === "hero" ? 150 : 64;
+  const pad = variant === "hero" ? 8 : 4;
+  const min = Math.min(...present);
+  const max = Math.max(...present);
   const range = max - min || 1;
-  const w = 260;
-  const h = 56;
-  const step = w / (points.length - 1);
-  const segments: string[] = [];
-  let current = "";
-  points.forEach((v, i) => {
-    const x = i * step;
-    if (v === null) {
-      if (current) segments.push(current);
-      current = "";
-      return;
-    }
-    const y = h - 4 - ((v - min) / range) * (h - 8);
-    current += `${current ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `;
+  const stepX = (w - pad * 2) / (values.length - 1);
+  const y = (v: number) => h - pad - ((v - min) / range) * (h - pad * 2);
+  const pts: { x: number; y: number }[] = [];
+  values.forEach((v, i) => {
+    if (v !== null) pts.push({ x: pad + i * stepX, y: y(v) });
   });
-  if (current) segments.push(current);
-  const onsetIndex = onset ? rows.findIndex((r) => r.date >= onset) : -1;
-  const onsetX = onsetIndex > 0 ? onsetIndex * step : null;
+  const line = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const firstPt = pts[0]!;
+  const lastPt = pts[pts.length - 1]!;
+  const area = `${line} L${lastPt.x.toFixed(1)},${h} L${firstPt.x.toFixed(1)},${h} Z`;
+  const stroke = variant === "hero" ? "var(--hero-line)" : "var(--chart-line)";
+  const onsetX = onsetIndex !== undefined && onsetIndex > 0 ? pad + onsetIndex * stepX : null;
+  const gid = variant === "hero" ? "heroFill" : "cardFill";
   return (
-    <svg className="sparkline" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={label} preserveAspectRatio="none">
-      {segments.map((d, i) => (
-        <path key={i} d={d} fill="none" stroke="var(--accent)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      ))}
+    <svg
+      className={variant === "hero" ? "area-chart area-chart-hero" : "sparkline"}
+      viewBox={`0 0 ${w} ${h}`}
+      role="img"
+      aria-label={label}
+      preserveAspectRatio="none"
+    >
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={variant === "hero" ? "var(--hero-fill-top)" : "var(--chart-fill-top)"} stopOpacity={variant === "hero" ? 0.55 : 0.35} />
+          <stop offset="100%" stopColor={variant === "hero" ? "var(--hero-fill-top)" : "var(--chart-fill-top)"} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={area} fill={`url(#${gid})`} stroke="none" />
+      <path d={line} fill="none" stroke={stroke} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
       {onsetX !== null ? (
-        <line x1={onsetX} y1={0} x2={onsetX} y2={h} stroke="var(--accent-text)" strokeWidth="1.5" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+        <line x1={onsetX} y1={0} x2={onsetX} y2={h} stroke={variant === "hero" ? "#fff" : "var(--accent-text)"} strokeWidth="1.5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
       ) : null}
     </svg>
   );
+}
+
+function Sparkline({ rows, field, label, onset }: { rows: UsageRow[]; field: "errorRate" | "p95"; label: string; onset?: string }) {
+  const values = rows.map((r) => (field === "errorRate" ? (r.requests > 0 ? r.errors / r.requests : null) : r.p95Ms));
+  const onsetIndex = onset ? rows.findIndex((r) => r.date >= onset) : undefined;
+  return <AreaChart values={values} dates={rows.map((r) => r.date)} label={label} onsetIndex={onsetIndex} variant="card" />;
 }
 
 type Props = {
@@ -267,8 +292,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
           </p>
         </div>
         <div className="topbar-actions">
-          <Button type="button" onClick={copyBrief} pendingAnnouncement="Copying brief">
-            {copied ? "Copied" : "Copy morning brief"}
+          <Button type="button" onClick={copyBrief} pendingAnnouncement="Copying brief"> <span aria-hidden="true">⧉</span> {copied ? "Copied" : "Copy morning brief"}
           </Button>
           <Button
             type="button"
@@ -338,20 +362,61 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             </section>
 
             <section className="kpis" aria-label="Headline numbers">
-              <article className="kpi">
-                <h2>Error rate</h2>
-                <p className="kpi-value mono">{fmtPct(data.summary.errorRate)}</p>
-                <p className="kpi-delta">{fmtDelta(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}</p>
+              <article className="kpi kpi-hero">
+                <div className="hero-top">
+                  <h2>Error rate</h2>
+                  <span className="delta-pill delta-on-hero">
+                    {fmtDelta(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}
+                  </span>
+                </div>
+                <p className="kpi-value">{fmtPct(data.summary.errorRate)}</p>
+                <p className="hero-note">vs prior equal period</p>
+                {data.trend.length >= 2 ? (
+                  <AreaChart
+                    values={data.trend.map((t) => t.errorRate)}
+                    dates={data.trend.map((t) => t.date)}
+                    label={`Daily error rate, ${data.trend[0]!.date} to ${data.trend[data.trend.length - 1]!.date}`}
+                    variant="hero"
+                  />
+                ) : null}
               </article>
               <article className="kpi">
-                <h2>Latency (median p95)</h2>
-                <p className="kpi-value mono">{data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}</p>
-                <p className="kpi-delta">{fmtDelta(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}</p>
+                <div className="kpi-head">
+                  <h2>Latency (median p95)</h2>
+                  <span
+                    className={`delta-pill ${data.summary.delta.p95Median === null ? "" : data.summary.delta.p95Median > 0 ? "is-bad" : "is-good"}`}
+                  >
+                    {fmtDelta(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}
+                  </span>
+                </div>
+                <p className="kpi-value">{data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}</p>
+                {data.trend.length >= 2 ? (
+                  <AreaChart
+                    values={data.trend.map((t) => t.p95)}
+                    dates={data.trend.map((t) => t.date)}
+                    label={`Daily median p95 latency, ${data.trend[0]!.date} to ${data.trend[data.trend.length - 1]!.date}`}
+                    variant="card"
+                  />
+                ) : null}
               </article>
               <article className="kpi">
-                <h2>Spend</h2>
-                <p className="kpi-value mono">{fmtMoney(data.summary.cost)}</p>
-                <p className="kpi-delta">{fmtDelta(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}</p>
+                <div className="kpi-head">
+                  <h2>Spend</h2>
+                  <span
+                    className={`delta-pill ${data.summary.delta.spend === null ? "" : data.summary.delta.spend > 0 ? "is-bad" : "is-good"}`}
+                  >
+                    {fmtDelta(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}
+                  </span>
+                </div>
+                <p className="kpi-value">{fmtMoney(data.summary.cost)}</p>
+                {data.trend.length >= 2 ? (
+                  <AreaChart
+                    values={data.trend.map((t) => t.cost)}
+                    dates={data.trend.map((t) => t.date)}
+                    label={`Daily spend, ${data.trend[0]!.date} to ${data.trend[data.trend.length - 1]!.date}`}
+                    variant="card"
+                  />
+                ) : null}
               </article>
             </section>
           </>
