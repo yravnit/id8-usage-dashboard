@@ -1,6 +1,6 @@
 # HANDOFF
 
-**State:** T1–T7 done. T8: README written, favicon added; creating the public GitHub repo next.
+**State:** Done. T1–T8 complete; code pushed to the public repo below.
 
 ## Decisions
 
@@ -46,7 +46,7 @@ None.
 | T5 | Stretch slice — date range + text search, URL state for all filters | T4 | T7 | done | Filters round-trip through API and URL; covered by a test |
 | T6 | Stretch slice — expandable per-service trend (daily error rate and p95) | T4 | T7 | done | Expanding a row shows its daily series matching the data layer; covered by a test |
 | T7 | [blocker] Polish + verification: loading/empty/error states, keyboard and a11y, MWG cross-check, browser screenshots | T4, T5, T6 | T8 | done | Checklist in log with evidence; clean console |
-| T8 | README, final HANDOFF, public GitHub repo, commit per ticket | T7 | — | blocked | Public URL opens; README steps work from a clean clone |
+| T8 | README, final HANDOFF, public GitHub repo, commit per ticket | T7 | — | done | Public URL opens; README steps work from a clean clone |
 
 ## Work log
 
@@ -57,3 +57,4 @@ None.
 | 2026-12-17 | T1–T6 | Next.js 16.5.3 scaffold; `usage.ts` cleaning/aggregation/insight; `GET /api/usage`; morning screen with filters, quality strip, copy brief, trends; dark-default + light toggle | `npm test` 10/10 pass; `npx tsc --noEmit` clean; `npm run build` pass; dev server: `/` 200, `/api/usage` 200 (240 rows, `search` insight) |
 | 2026-12-17 | T7 | Browser pass: screenshots at 320/390/768/1280px (dark + light); service/search/date filters, trend expand, reset exercised via CDP; keyboard Tab shows 2px solid focus outline; mono numerals switched to system stack (Geist Mono rendered spaced digits); table header cells left-aligned; D5 row removed | Console clean except favicon 404 (fixed with `icon.svg`); `npm test` 10/10; `npm run build` pass |
 | 2026-12-17 | T8 | README written (run steps, rough edges + handling, one thing to change); per-ticket commits T1–T4; T5/T6 landed inside the T4 slice files | git log T1 f273c8f, T2 5560863, T3 2332465, T4 8458118 |
+| 2026-12-17 | T8 | Public repo created and pushed; `gh repo view` confirms PUBLIC, default branch `main` | https://github.com/yravnit/id8-usage-dashboard |
