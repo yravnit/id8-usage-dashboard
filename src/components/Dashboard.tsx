@@ -1,14 +1,8 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import {
-  Button,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./ui-sdk-bridge";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui-sdk-bridge";
+import { TextMorph } from "torph/react";
 import type { DashboardData, UsageRow } from "@/lib/usage";
 
 type Filter = { service: string | null; from: string | null; to: string | null; q: string | null };
@@ -25,6 +19,15 @@ function fmtMoney(n: number): string {
 
 function fmtPct(rate: number, digits = 2): string {
   return `${(rate * 100).toFixed(digits)}%`;
+}
+
+// Display-only dropdown label; option values stay lowercase-hyphenated.
+// "auth-api" -> "Auth API", "media-resize" -> "Media Resize", "ledger" -> "Ledger".
+function serviceLabel(s: string): string {
+  return s
+    .split("-")
+    .map((word) => (word === "api" ? "API" : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(" ");
 }
 
 function deltaText(delta: number | null, format: (n: number) => string): string | null {
@@ -52,22 +55,16 @@ function MoonIcon() {
 }
 
 function SunIcon() {
+  // Disc + 8 rays drawn from a single rotated ray path.
+  const ray = "M12 0c.5523 0 1 .4477 1 1v1c0 .5523-.4477 1-1 1s-1-.4477-1-1V1c0-.5523.4477-1 1-1Z";
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
-      <g clipPath="url(#icon-sun-a)">
-        <path fill="currentColor" d="M12 5c-3.866 0-7 3.134-7 7s3.134 7 7 7 7-3.134 7-7-3.134-7-7-7Z" opacity=".28" />
-        <path
-          fill="currentColor"
-          fillRule="evenodd"
-          d="M12 0c.5523 0 1 .4477 1 1v1c0 .5523-.4477 1-1 1s-1-.4477-1-1V1c0-.5523.4477-1 1-1ZM3.5147 3.5147c.3905-.3905 1.0237-.3905 1.4142 0l.7071.7071c.3906.3906.3906 1.0237 0 1.4142-.3905.3906-1.0236.3906-1.4142 0l-.707-.707c-.3906-.3906-1.0238.3906-1.4143Zm16.9706 0c.3905.3905.3905 1.0237 0 1.4142l-.7071.7071c-.3906.3906-1.0237.3906-1.4142 0-.3906-.3905-.3906-1.0236 0-1.4142l.7071-.707c.3905-.3906 1.0237-.3906 1.4142 0ZM0 12c0-.5523.4477-1 1-1h1c.5523 0 1 .4477 1 1s-.4477 1-1 1H1c-.5523 0-1-.4477-1-1Zm21 0c0-.5523.4477-1 1-1h1c.5523 0 1 .4477 1 1s-.4477 1-1 1h-1c-.5523 0-1-.4477-1-1ZM5.636 18.364c.3906.3905.3906 1.0236 0 1.4142l-.707.7071c-.3906.3905-1.0238.3905-1.4143 0s-.3905-1.0237 0-1.4142l.7071-.7071c.3906-.3906 1.0237-.3906 1.4142 0Zm12.728 0c.3905-.3906 1.0236-.3906 1.4142 0l.7071.7071c.3905.3905 1.0237.3905 1.4142s-1.0237.3905-1.4142 0l-.7071-.7071c-.3906-.3906-.3906-1.0237 0-1.4142ZM12 21c.5523 0 1 .4477 1 1v1c0 .5523-.4477 1-1 1s-1-.4477-1-1v-1c0-.5523.4477-1 1-1Z"
-          clipRule="evenodd"
-        />
+      <path fill="currentColor" d="M12 5c-3.866 0-7 3.134-7 7s3.134 7 7 7 7-3.134 7-7-3.134-7-7-7Z" opacity=".28" />
+      <g fill="currentColor">
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
+          <path key={a} d={ray} transform={`rotate(${a} 12 12)`} />
+        ))}
       </g>
-      <defs>
-        <clipPath id="icon-sun-a">
-          <path fill="currentColor" d="M0 0h24v24H0z" />
-        </clipPath>
-      </defs>
     </svg>
   );
 }
@@ -83,67 +80,259 @@ function humanRange(from: string, to: string): string {
 
 type ChartVariant = "hero" | "card";
 
+const CHART_W = 520;
+
 function AreaChart({
   values,
   dates,
   label,
   onsetIndex,
+  onsetLabel,
   variant,
+  formatValue,
+  onHover,
 }: {
   values: (number | null)[];
   dates: string[];
   label: string;
   onsetIndex?: number;
+  onsetLabel?: string;
   variant: ChartVariant;
+  formatValue: (v: number) => string;
+  onHover?: (index: number | null) => void;
 }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const gid = `${variant}-fill-${uid}`;
+  const clipId = `${variant}-clip-${uid}`;
+
   const present = values.filter((v): v is number => v !== null);
-  if (values.length < 2 || present.length < 2) return <p className="spark-empty">Not enough data</p>;
-  const w = variant === "hero" ? 520 : 300;
-  const h = variant === "hero" ? 150 : 64;
+  const tooFew = values.length < 2 || present.length < 2;
+  const h = variant === "hero" ? 120 : 100;
   const pad = variant === "hero" ? 8 : 4;
+
+  const setHov = useCallback(
+    (i: number | null) => {
+      setHover(i);
+      onHover?.(i);
+    },
+    [onHover],
+  );
+
+  // Draw-on is CSS-only: the line + fill sit in one group clipped by a rect
+  // whose width animates 0 -> CHART_W, so the reveal tracks x (not path
+  // length) and the fill can never slide ahead of the line. The clip is
+  // applied unconditionally from the first render (SSR included) with a
+  // `both` fill-mode animation starting at width 0, so there is never a
+  // flash of the full graph before the draw. It runs together with the
+  // trend shelf opening instead of behind its 0->auto clip. Re-renders and
+  // filter changes reuse the same rect DOM node, so they never retrigger it.
+
+  if (tooFew) return <p className="spark-empty">Not enough data</p>;
   const min = Math.min(...present);
   const max = Math.max(...present);
   const range = max - min || 1;
-  const stepX = (w - pad * 2) / (values.length - 1);
+  const stepX = (CHART_W - pad * 2) / (values.length - 1);
   const y = (v: number) => h - pad - ((v - min) / range) * (h - pad * 2);
-  const pts: { x: number; y: number }[] = [];
+  const xAt = (i: number) => pad + i * stepX;
+
+  // Segments split at nulls so missing readings stay gaps, never zero-filled.
+  const segments: { x: number; y: number }[][] = [];
   values.forEach((v, i) => {
-    if (v !== null) pts.push({ x: pad + i * stepX, y: y(v) });
+    if (v === null) return;
+    const lastSeg = segments[segments.length - 1];
+    if (lastSeg && values[i - 1] !== null) lastSeg.push({ x: xAt(i), y: y(v) });
+    else segments.push([{ x: xAt(i), y: y(v) }]);
   });
-  const line = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const firstPt = pts[0]!;
-  const lastPt = pts[pts.length - 1]!;
-  const area = `${line} L${lastPt.x.toFixed(1)},${h} L${firstPt.x.toFixed(1)},${h} Z`;
+  const linePaths = segments
+    .filter((s) => s.length > 1)
+    .map((s) => s.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "));
+  const areaPaths = segments
+    .filter((s) => s.length > 1)
+    .map((s) => {
+      const first = s[0]!;
+      const last = s[s.length - 1]!;
+      const segLine = s.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      return `${segLine} L${last.x.toFixed(1)},${h} L${first.x.toFixed(1)},${h} Z`;
+    });
   const stroke = variant === "hero" ? "var(--hero-line)" : "var(--chart-line)";
-  const onsetX = onsetIndex !== undefined && onsetIndex > 0 ? pad + onsetIndex * stepX : null;
-  const gid = variant === "hero" ? "heroFill" : "cardFill";
+  const onsetX = onsetIndex !== undefined && onsetIndex > 0 ? xAt(onsetIndex) : null;
+
+  const nearestFromClientX = (clientX: number): number => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return 0;
+    const vx = ((clientX - rect.left) / rect.width) * CHART_W;
+    const idx = Math.round((vx - pad) / stepX);
+    return Math.max(0, Math.min(values.length - 1, idx));
+  };
+
+  const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End" && e.key !== "Escape")
+      return;
+    e.preventDefault();
+    if (e.key === "Escape") return setHov(null);
+    if (e.key === "Home") return setHov(0);
+    if (e.key === "End") return setHov(values.length - 1);
+    const cur = hover ?? values.length - 1;
+    setHov(Math.max(0, Math.min(values.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1))));
+  };
+
+  const hoverVal = hover !== null ? values[hover] : null;
+  const hoverX = hover !== null ? xAt(hover) : null;
+  const hoverY = hoverVal !== null && hoverVal !== undefined ? y(hoverVal) : null;
+  const prevVal = hover !== null && hover > 0 ? values[hover - 1] : null;
+  const isOnset = onsetIndex !== undefined && hover === onsetIndex;
+  const readout = (() => {
+    if (hover === null) return null;
+    const date = dates[hover] ? fmtDate(dates[hover]) : "";
+    if (hoverVal === null || hoverVal === undefined) return `${date}: no reading`;
+    let delta = "";
+    if (prevVal !== null && prevVal !== undefined) {
+      const d = hoverVal - prevVal;
+      delta = ` (${d >= 0 ? "+" : "−"}${formatValue(Math.abs(d))} vs prev day)`;
+    }
+    const onsetNote = isOnset ? ` · worse since ${date}` : "";
+    return `${date}${delta}${onsetNote}`;
+  })();
+
   return (
-    <svg
-      className={variant === "hero" ? "area-chart area-chart-hero" : "sparkline"}
-      viewBox={`0 0 ${w} ${h}`}
-      role="img"
-      aria-label={label}
-      preserveAspectRatio="none"
-    >
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={variant === "hero" ? "var(--hero-fill-top)" : "var(--chart-fill-top)"} stopOpacity={variant === "hero" ? 0.55 : 0.35} />
-          <stop offset="100%" stopColor={variant === "hero" ? "var(--hero-fill-top)" : "var(--chart-fill-top)"} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={area} fill={`url(#${gid})`} stroke="none" />
-      <path d={line} fill="none" stroke={stroke} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      {onsetX !== null ? (
-        <line x1={onsetX} y1={0} x2={onsetX} y2={h} stroke={variant === "hero" ? "#fff" : "var(--accent-text)"} strokeWidth="1.5" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+    <div className="chart-wrap draw-on">
+      <svg
+        ref={svgRef}
+        className={variant === "hero" ? "area-chart area-chart-hero" : "sparkline"}
+        viewBox={`0 0 ${CHART_W} ${h}`}
+        role="img"
+        aria-label={label}
+        preserveAspectRatio="none"
+        tabIndex={0}
+        onPointerMove={(e) => {
+          if (e.pointerType !== "mouse" && e.buttons === 0) return;
+          setHov(nearestFromClientX(e.clientX));
+        }}
+        onPointerDown={(e) => setHov(nearestFromClientX(e.clientX))}
+        onPointerLeave={() => setHov(null)}
+        onFocus={() => setHov(hover ?? values.length - 1)}
+        onBlur={() => setHov(null)}
+        onKeyDown={onKeyDown}
+      >
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop
+              offset="0%"
+              stopColor={variant === "hero" ? "var(--hero-fill-top)" : "var(--chart-fill-top)"}
+              stopOpacity={variant === "hero" ? 0.55 : 0.35}
+            />
+            <stop
+              offset="100%"
+              stopColor={variant === "hero" ? "var(--hero-fill-top)" : "var(--chart-fill-top)"}
+              stopOpacity="0"
+            />
+          </linearGradient>
+          <clipPath id={clipId}>
+            {/* Width 0 in markup: the from-frame applies before first paint,
+                so the graph never flashes fully drawn. */}
+            <rect className="draw-clip" x="0" y="0" width="0" height={h} />
+          </clipPath>
+        </defs>
+        <g className="chart-content" clipPath={`url(#${clipId})`}>
+          <g className="chart-area">
+            {areaPaths.map((d, i) => (
+              <path key={i} d={d} fill={`url(#${gid})`} stroke="none" />
+            ))}
+          </g>
+          <g className="chart-line">
+            {linePaths.map((d, i) => (
+              <path
+                key={i}
+                d={d}
+                fill="none"
+                stroke={stroke}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </g>
+        </g>
+        {onsetX !== null ? (
+          <line
+            x1={onsetX}
+            y1={0}
+            x2={onsetX}
+            y2={h}
+            stroke={variant === "hero" ? "#fff" : "var(--accent-text)"}
+            strokeWidth="1.5"
+            strokeDasharray="4 4"
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : null}
+        {hoverX !== null ? (
+          <g className="chart-hover" aria-hidden="true">
+            <line
+              x1={hoverX}
+              y1={0}
+              x2={hoverX}
+              y2={h}
+              stroke={variant === "hero" ? "#000" : "var(--chart-line)"}
+              strokeWidth="1.5"
+              opacity="0.55"
+              vectorEffect="non-scaling-stroke"
+            />
+            {hoverY !== null ? (
+              <circle
+                cx={hoverX}
+                cy={hoverY}
+                r="4"
+                fill={stroke}
+                stroke={variant === "hero" ? "#000" : "var(--card-bg)"}
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+          </g>
+        ) : null}
+      </svg>
+      {readout ? (
+        <p
+          className={`chart-tip mono${variant === "hero" ? " chart-tip-hero" : ""}${hoverX !== null && hoverX > CHART_W * 0.62 ? " chart-tip-left" : hoverX !== null && hoverX < CHART_W * 0.18 ? " chart-tip-start" : ""}`}
+          style={{ left: `${hoverX !== null ? (hoverX / CHART_W) * 100 : 0}%` }}
+          aria-live="polite"
+        >
+          {readout}
+        </p>
       ) : null}
-    </svg>
+      {onsetLabel && onsetX !== null ? <span className="sr-only">{onsetLabel}</span> : null}
+    </div>
   );
 }
 
-function Sparkline({ rows, field, label, onset }: { rows: UsageRow[]; field: "errorRate" | "p95"; label: string; onset?: string }) {
+function Sparkline({
+  rows,
+  field,
+  label,
+  onset,
+}: {
+  rows: UsageRow[];
+  field: "errorRate" | "p95";
+  label: string;
+  onset?: string;
+}) {
   const values = rows.map((r) => (field === "errorRate" ? (r.requests > 0 ? r.errors / r.requests : null) : r.p95Ms));
   const onsetIndex = onset ? rows.findIndex((r) => r.date >= onset) : undefined;
-  return <AreaChart values={values} dates={rows.map((r) => r.date)} label={label} onsetIndex={onsetIndex} variant="card" />;
+  const formatValue = field === "errorRate" ? (v: number) => fmtPct(v) : (v: number) => `${Math.round(v)} ms`;
+  return (
+    <AreaChart
+      values={values}
+      dates={rows.map((r) => r.date)}
+      label={label}
+      onsetIndex={onsetIndex}
+      onsetLabel={onset ? `worse since ${fmtDate(onset)}` : undefined}
+      variant="card"
+      formatValue={formatValue}
+    />
+  );
 }
 
 type Props = {
@@ -160,7 +349,9 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
   const [searchInput, setSearchInput] = useState(initialFilter.q ?? "");
   const [fromInput, setFromInput] = useState(initialFilter.from ?? initial.meta.dateFrom);
   const [toInput, setToInput] = useState(initialFilter.to ?? initial.meta.dateTo);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [kpiHover, setKpiHover] = useState<{ field: "errorRate" | "p95" | "cost"; index: number } | null>(null);
   // Single source of truth for every control. Each control patches this object;
   // URL and fetch both derive from it, so filters always compose.
   const [applied, setApplied] = useState<Filter>(initialFilter);
@@ -177,8 +368,11 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
         : window.matchMedia("(prefers-color-scheme: light)").matches
           ? "light"
           : "dark";
-    setTheme(resolved);
-    document.documentElement.dataset.theme = resolved;
+    const frame = requestAnimationFrame(() => {
+      document.documentElement.dataset.theme = resolved;
+      setTheme(resolved);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const fetchData = useCallback(async (next: Filter) => {
@@ -225,8 +419,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
     [fetchData],
   );
 
-  const filterActive =
-    applied.service !== null || applied.q !== null || applied.from !== null || applied.to !== null;
+  const filterActive = applied.service !== null || applied.q !== null || applied.from !== null || applied.to !== null;
 
   const resetFilters = () => {
     setSearchInput("");
@@ -267,7 +460,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                 `Look first: ${i.kind === "degrading" ? i.service : ""} is getting worse since ${i.kind === "degrading" ? fmtDate(i.since) : ""} (error rate ${i.kind === "degrading" ? fmtPct(i.errorRateBefore) : ""} → ${i.kind === "degrading" ? fmtPct(i.errorRateNow) : ""}, p95 ${i.kind === "degrading" ? `${Math.round(i.p95Before)} → ${Math.round(i.p95Now)} ms` : ""}).`,
             )
             .join("\n")
-        : "No service in scope is getting worse.",
+        : "All systems in good health in this scope.",
       `Period (${scopedLabel}): error rate ${fmtPct(data.summary.errorRate)}, latency ${data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}, spend ${fmtMoney(data.summary.cost)}.`,
       `Data: ${rowsInScope} rows in scope (${initial.meta.cleanRows} of ${initial.meta.rawRows} rows used overall). See the on-page data-quality note for fixes.`,
     ];
@@ -280,39 +473,37 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
     }
   };
 
-  const qualityText = () => {
-    const counts = new Map<string, number>();
-    for (const issue of data.quality) counts.set(issue.type, (counts.get(issue.type) ?? 0) + 1);
-    const parts: string[] = [`${data.meta.cleanRows} of ${data.meta.rawRows} rows used`];
-    if (counts.get("duplicate-removed")) parts.push(`removed ${counts.get("duplicate-removed")} duplicate`);
-    if (counts.get("reattributed")) parts.push(`re-labelled ${counts.get("reattributed")} row`);
-    if (counts.get("name-normalised")) parts.push(`normalised ${counts.get("name-normalised")} name`);
-    if (counts.get("missing-p95")) parts.push(`${counts.get("missing-p95")} missing latency readings`);
-    if (counts.get("negative-cost")) parts.push(`${counts.get("negative-cost")} negative cost kept as credit`);
-    if (counts.get("unattributed-row")) parts.push(`${counts.get("unattributed-row")} unattributed row${counts.get("unattributed-row") === 1 ? "" : "s"}`);
-    return parts.join(" · ");
-  };
-
-  const qualityDetails = data.quality.map((issue, i) => {
+  // One line per cleaned entry: date(service) -> what was done.
+  const qualityLines = data.quality.map((issue) => {
     switch (issue.type) {
       case "duplicate-removed":
-        return `${issue.date} · ${issue.service} (removed)`;
+        return `${issue.date}(${issue.service}) -> Duplicate removed`;
       case "reattributed":
-        return `${issue.date} · ${issue.from} → ${issue.to}`;
+        return `${issue.date}(${issue.from} -> ${issue.to}) -> Service corrected`;
       case "unattributed-row":
-        return `${issue.date} · ${issue.service} (unattributed)`;
+        return `${issue.date}(${issue.service}) -> Left unattributed`;
       case "missing-p95":
-        return `${issue.date} · ${issue.service} (no p95 reading)`;
+        return `${issue.date}(${issue.service}) -> Latency missing`;
       case "negative-cost":
-        return `${issue.date} · ${issue.service} · ${issue.region} · ${fmtMoney(issue.amount)}`;
+        return `${issue.date}(${issue.service}, ${issue.region}) -> Credit retained`;
       case "name-normalised":
-        return `${issue.date} · ${issue.from} → ${issue.to}`;
+        return `${issue.date}(${issue.from}) -> Lowercase normalized`;
       case "non-positive-p95":
-        return `${issue.date} · ${issue.service} · ${issue.region} · ${issue.amount} ms`;
+        return `${issue.date}(${issue.service}, ${issue.region}) -> Latency ignored`;
       default:
         return "";
     }
   });
+
+  const goToService = useCallback((service: string) => {
+    setExpanded(service);
+    setFlash(service);
+    window.setTimeout(() => {
+      const el = document.getElementById(`svc-row-${service}`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 60);
+    window.setTimeout(() => setFlash(null), 2400);
+  }, []);
 
   const degraded = data.insights.filter((i) => i.kind === "degrading");
   const evaluatedServices = data.services.filter((s) => s.days > 0).map((s) => s.service);
@@ -320,15 +511,24 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
   return (
     <div className="shell">
       <a href="#content" className="skip-link">
-        Skip to content
+        skip to content
       </a>
       <header className="topbar">
         <div>
-          <p className="eyebrow">Service usage</p>
-          <h1>Morning brief</h1>
+          <h1>Services Morning Brief</h1>
         </div>
         <div className="topbar-actions">
-          <Button type="button" onClick={copyBrief} pendingAnnouncement="Copying brief"> <span aria-hidden="true">⧉</span> {copied ? "Copied" : "Copy morning brief"}
+          <Button
+            type="button"
+            onClick={copyBrief}
+            pendingAnnouncement="Copying brief"
+            className={copied ? "copy-btn is-copied" : "copy-btn"}
+          >
+            {" "}
+            <span aria-hidden="true" className="copy-icon">
+              {copied ? "✓" : "⧉"}
+            </span>{" "}
+            {copied ? "Copied" : "Copy morning brief"}
           </Button>
           <Button
             type="button"
@@ -339,20 +539,23 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             className="theme-btn"
           >
             <span className="sr-only">{theme === "dark" ? "Light theme" : "Dark theme"}</span>
-            <span aria-hidden="true">{theme === "dark" ? <SunIcon /> : <MoonIcon />}</span>
+            <span aria-hidden="true" className="theme-icon" key={theme}>
+              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+            </span>
           </Button>
         </div>
       </header>
 
-      <main id="content" tabIndex={-1}>
+      <main id="content" tabIndex={-1} className={loading ? "is-loading" : undefined}>
         {isEmpty ? (
           <section className="empty-state" aria-live="polite">
-            <h2>No data for these filters</h2>
+            <h2>no data for these filters</h2>
             <p>
-              Nothing matches {scopedLabel} between {fmtDate(scopedFrom)} and {fmtDate(scopedTo)}. Try clearing the search or widening the dates.
+              Nothing matches {scopedLabel} between {fmtDate(scopedFrom)} and {fmtDate(scopedTo)}. Try clearing the
+              search or widening the dates.
             </p>
             <Button type="button" onClick={resetFilters} pendingAnnouncement="Clearing filters">
-              Clear filters
+              clear filters
             </Button>
           </section>
         ) : (
@@ -361,25 +564,66 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               {degraded.length > 0 ? (
                 degraded.map((insight) =>
                   insight.kind === "degrading" ? (
-                    <div key={insight.service} className="alert-card">
-                      <h2>{insight.service} is getting worse</h2>
+                    <button
+                      key={insight.service}
+                      type="button"
+                      className="alert-card alert-card-btn"
+                      onClick={() => goToService(insight.service)}
+                      aria-label={`Show ${insight.service} trend`}
+                    >
+                      <div className="alert-head">
+                        <h2>{insight.service} is getting worse</h2>
+                        <span className="alert-tri-wrap">
+                          <span
+                            className="delta-pill alert-tri is-bad mono"
+                            aria-label={`error rate up ${((insight.errorRateNow - insight.errorRateBefore) * 100).toFixed(2)} percentage points in the last 7 days`}
+                          >
+                            ▲ +{((insight.errorRateNow - insight.errorRateBefore) * 100).toFixed(2)} pp
+                          </span>
+                          <span
+                            className="delta-pill alert-tri is-bad mono"
+                            aria-label={`p95 up ${Math.round(insight.p95Now - insight.p95Before)} milliseconds in the last 7 days`}
+                          >
+                            ▲ +{Math.round(insight.p95Now - insight.p95Before)} ms
+                          </span>
+                        </span>
+                      </div>
                       <p>
-                        Error rate {fmtPct(insight.errorRateBefore)} → {fmtPct(insight.errorRateNow)}, p95 {Math.round(insight.p95Before)} →
-                        {" "}
-                        {Math.round(insight.p95Now)} ms. p95 above 1.25× its median for {insight.worseDays} consecutive days from{" "}
-                        {fmtDate(insight.since)}.
+                        error rate {fmtPct(insight.errorRateBefore)} → {fmtPct(insight.errorRateNow)}, p95{" "}
+                        {Math.round(insight.p95Before)} → {Math.round(insight.p95Now)} ms. p95 above 1.25× its median
+                        for {insight.worseDays} consecutive days from {fmtDate(insight.since)}.
                       </p>
                       {filterActive ? (
                         <p className="alert-scope">
                           Latest 7 days of data, all services — not affected by the filters below.
                         </p>
                       ) : null}
-                    </div>
+                    </button>
                   ) : null,
                 )
               ) : (
-                <div className="alert-card is-ok">
-                  <h2>No service in scope is getting worse</h2>
+                <div className="alert-card is-ok rise reveal-2">
+                  <div className="alert-head">
+                    <h2>All systems in good health in this scope</h2>
+                    {deltaText(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`) ? (
+                      <span className="alert-tri-wrap">
+                        <span
+                          className={`delta-pill alert-tri mono ${data.summary.delta.errorRate! > 0 ? "is-bad" : "is-good"}`}
+                          aria-label={`error rate ${data.summary.delta.errorRate! > 0 ? "up" : "down"} ${(Math.abs(data.summary.delta.errorRate!) * 100).toFixed(2)} percentage points`}
+                        >
+                          {deltaText(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}
+                        </span>
+                        {deltaText(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`) ? (
+                          <span
+                            className={`delta-pill alert-tri mono ${data.summary.delta.p95Median! > 0 ? "is-bad" : "is-good"}`}
+                            aria-label={`latency ${data.summary.delta.p95Median! > 0 ? "up" : "down"} ${(Math.abs(data.summary.delta.p95Median!) * 100).toFixed(0)}%`}
+                          >
+                            {deltaText(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </div>
                   <p>
                     {evaluatedServices.length > 0
                       ? `${evaluatedServices.join(", ")} ${evaluatedServices.length === 1 ? "is" : "are"} within ${
@@ -397,7 +641,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             </section>
 
             <section className="kpis" aria-label="Headline numbers">
-              <article className="kpi kpi-hero">
+              <article className="kpi kpi-hero rise reveal-3">
                 <div className="hero-top">
                   <h2>Error rate</h2>
                   {deltaText(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`) ? (
@@ -406,60 +650,81 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                     </span>
                   ) : null}
                 </div>
-                <p className="kpi-value">{fmtPct(data.summary.errorRate)}</p>
-                <p className="hero-note">
-                  {data.summary.delta.basis === "split-half"
-                    ? `second half vs first half · ${humanRange(scopedFrom, scopedTo)}`
-                    : `vs prior period · ${humanRange(scopedFrom, scopedTo)}`}
+                <p className="kpi-value">
+                  <TextMorph>
+                    {kpiHover?.field === "errorRate" && data.trend[kpiHover.index]?.errorRate != null
+                      ? fmtPct(data.trend[kpiHover.index]!.errorRate!)
+                      : fmtPct(data.summary.errorRate)}
+                  </TextMorph>
                 </p>
+                <p className="hero-note">last 7 days vs prior 7 days · {humanRange(scopedFrom, scopedTo)}</p>
                 {data.trend.length >= 2 ? (
                   <AreaChart
                     values={data.trend.map((t) => t.errorRate)}
                     dates={data.trend.map((t) => t.date)}
                     label={`Daily error rate, ${data.trend[0]!.date} to ${data.trend[data.trend.length - 1]!.date}`}
                     variant="hero"
+                    formatValue={(v) => fmtPct(v)}
+                    onHover={(i) => setKpiHover(i === null ? null : { field: "errorRate", index: i })}
                   />
                 ) : null}
               </article>
-              <article className="kpi">
+              <article className="kpi rise reveal-4">
                 <div className="kpi-head">
                   <h2>Latency (median p95)</h2>
                   {deltaText(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`) ? (
                     <span
                       className={`delta-pill mono ${data.summary.delta.p95Median! > 0 ? "is-bad" : "is-good"}`}
+                      aria-label={`latency ${data.summary.delta.p95Median! > 0 ? "up" : "down"} ${(Math.abs(data.summary.delta.p95Median!) * 100).toFixed(0)}% in the last 7 days`}
                     >
                       {deltaText(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}
                     </span>
                   ) : null}
                 </div>
-                <p className="kpi-value">{data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}</p>
+                <p className="kpi-value">
+                  <TextMorph>
+                    {kpiHover?.field === "p95" && data.trend[kpiHover.index]?.p95 != null
+                      ? `${Math.round(data.trend[kpiHover.index]!.p95!)} ms`
+                      : data.summary.p95Median === null
+                        ? "—"
+                        : `${Math.round(data.summary.p95Median)} ms`}
+                  </TextMorph>
+                </p>
                 {data.trend.length >= 2 ? (
                   <AreaChart
                     values={data.trend.map((t) => t.p95)}
                     dates={data.trend.map((t) => t.date)}
                     label={`Daily median p95 latency, ${data.trend[0]!.date} to ${data.trend[data.trend.length - 1]!.date}`}
                     variant="card"
+                    formatValue={(v) => `${Math.round(v)} ms`}
+                    onHover={(i) => setKpiHover(i === null ? null : { field: "p95", index: i })}
                   />
                 ) : null}
               </article>
-              <article className="kpi">
+              <article className="kpi rise reveal-5">
                 <div className="kpi-head">
                   <h2>Spend</h2>
                   {deltaText(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`) ? (
-                    <span
-                      className={`delta-pill mono ${data.summary.delta.spend! > 0 ? "is-bad" : "is-good"}`}
-                    >
+                    <span className={`delta-pill mono ${data.summary.delta.spend! > 0 ? "is-bad" : "is-good"}`}>
                       {deltaText(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}
                     </span>
                   ) : null}
                 </div>
-                <p className="kpi-value">{fmtMoney(data.summary.cost)}</p>
+                <p className="kpi-value">
+                  <TextMorph>
+                    {kpiHover?.field === "cost" && data.trend[kpiHover.index]
+                      ? fmtMoney(data.trend[kpiHover.index]!.cost)
+                      : fmtMoney(data.summary.cost)}
+                  </TextMorph>
+                </p>
                 {data.trend.length >= 2 ? (
                   <AreaChart
                     values={data.trend.map((t) => t.cost)}
                     dates={data.trend.map((t) => t.date)}
                     label={`Daily spend, ${data.trend[0]!.date} to ${data.trend[data.trend.length - 1]!.date}`}
                     variant="card"
+                    formatValue={(v) => fmtMoney(v)}
+                    onHover={(i) => setKpiHover(i === null ? null : { field: "cost", index: i })}
                   />
                 ) : null}
               </article>
@@ -492,7 +757,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                 <SelectItem value="">All services</SelectItem>
                 {services.map((s) => (
                   <SelectItem key={s} value={s}>
-                    {s}
+                    {serviceLabel(s)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -505,7 +770,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               id="search"
               type="search"
               value={searchInput}
-              placeholder="Name or region"
+              placeholder="Name or Region"
               onChange={(e) => {
                 setSearchInput(e.target.value);
                 patch({ q: e.target.value.trim() || null });
@@ -551,25 +816,32 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               type="button"
               className="quality-pill mono"
               popoverTarget="quality-popover"
-              aria-label={`data quality: ${qualityText()}. ${qualityDetails.length} fixes.`}
+              aria-label={`${qualityLines.length} Entries Cleaned: ${qualityLines.join(". ")}`}
             >
-              data cleaned · {qualityDetails.length} fix{qualityDetails.length === 1 ? "" : "es"}
+              {qualityLines.length} Entries Cleaned
             </button>
-            <div id="quality-popover" popover="auto" className="quality-popover" role="dialog" aria-label="data fixes">
-              <p className="quality-pop-title">what was fixed · {qualityText()}</p>
+            <div
+              id="quality-popover"
+              popover="auto"
+              className="quality-popover"
+              role="dialog"
+              aria-label="cleaned entries"
+            >
               <ul>
-                {qualityDetails.map((text, i) => (
-                  <li key={i} className="mono">{text}</li>
+                {qualityLines.map((text, i) => (
+                  <li key={i} className="mono">
+                    {text}
+                  </li>
                 ))}
               </ul>
             </div>
           </div>
-          {loading ? <p aria-live="polite">Updating…</p> : null}
+          {loading ? <p aria-live="polite">updating…</p> : null}
           {error ? (
             <p role="alert" className="error">
               {error}{" "}
               <button type="button" className="retry-btn" onClick={() => void fetchData(applied)}>
-                Retry
+                retry
               </button>
             </p>
           ) : null}
@@ -582,16 +854,14 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             </h2>
             <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="services-heading">
               <table>
-                <caption className="sr-only">
-                  Per-service usage for the selected period, worst first
-                </caption>
+                <caption className="sr-only">per-service usage for the selected period, worst first</caption>
                 <thead>
                   <tr>
                     <th scope="col">Service</th>
                     <th scope="col">Requests</th>
                     <th scope="col">Errors</th>
                     <th scope="col">Error rate</th>
-                    <th scope="col">p95 latency</th>
+                    <th scope="col">P95 latency</th>
                     <th scope="col">Spend</th>
                     <th scope="col">Status</th>
                     <th scope="col">
@@ -603,27 +873,26 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                   {data.services.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="empty">
-                        No services match these filters. Try clearing the search or widening the dates.
+                        no services match these filters. try clearing the search or widening the dates.
                       </td>
                     </tr>
                   ) : (
                     data.services.map((svc) => {
-                      const isOpen = expanded.has(svc.service);
-                      const toggle = () =>
-                        setExpanded((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(svc.service)) next.delete(svc.service);
-                          else next.add(svc.service);
-                          return next;
-                        });
+                      const isOpen = expanded === svc.service;
+                      const toggle = () => setExpanded((prev) => (prev === svc.service ? null : svc.service));
                       const own = data.rows.filter((r) => r.service === svc.service);
                       const errFirst = own[0]?.requests ? own[0].errors / own[0].requests : null;
                       const errLastRow = own[own.length - 1];
-                      const errLast = errLastRow && errLastRow.requests > 0 ? errLastRow.errors / errLastRow.requests : null;
+                      const errLast =
+                        errLastRow && errLastRow.requests > 0 ? errLastRow.errors / errLastRow.requests : null;
                       const onset = svc.insight.kind === "degrading" ? svc.insight.since : undefined;
                       return (
                         <Fragment key={svc.service}>
-                          <tr data-status={svc.status}>
+                          <tr
+                            data-status={svc.status}
+                            id={`svc-row-${svc.service}`}
+                            className={flash === svc.service ? "row-flash" : undefined}
+                          >
                             <th scope="row">
                               <span className="svc-name">{svc.service}</span>
                               <span className="svc-region mono">{svc.region}</span>
@@ -634,7 +903,9 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                             <td className="mono">{svc.p95Median === null ? "—" : `${Math.round(svc.p95Median)} ms`}</td>
                             <td className="mono">{fmtMoney(svc.cost)}</td>
                             <td>
-                              <span className={`badge badge-${svc.status}`}>{svc.status === "degrading" ? "Getting worse" : "Steady"}</span>
+                              <span className={`badge badge-${svc.status}`}>
+                                {svc.status === "degrading" ? "Getting worse" : "Steady"}
+                              </span>
                             </td>
                             <td>
                               <button
@@ -645,6 +916,9 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                                 aria-controls={`trend-${svc.service}`}
                                 aria-label={`${isOpen ? "Hide" : "Show"} trend for ${svc.service}`}
                               >
+                                <span className="trend-chev" aria-hidden="true">
+                                  ▾
+                                </span>{" "}
                                 {isOpen ? "Hide trend" : "Show trend"}
                               </button>
                             </td>
@@ -652,49 +926,53 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                           {isOpen ? (
                             <tr className="trend-row">
                               <td colSpan={8}>
-                                <div id={`trend-${svc.service}`} className="trend-grid">
-                                  <figure>
-                                    <figcaption>
-                                      Error rate by day
-                                      {errFirst !== null && errLast !== null ? (
-                                        <span className="spark-values mono">
+                                <div id={`trend-${svc.service}`} className="trend-shelf">
+                                  <div className="trend-grid">
+                                    <figure>
+                                      <figcaption>
+                                        Error rate by day
+                                        {errFirst !== null && errLast !== null ? (
+                                          <span className="spark-values mono">
+                                            {" "}
+                                            {fmtPct(errFirst)} → {fmtPct(errLast)}
+                                          </span>
+                                        ) : null}
+                                        <span className="spark-dates mono">
                                           {" "}
-                                          {fmtPct(errFirst)} → {fmtPct(errLast)}
+                                          {own[0] ? fmtDate(own[0].date) : ""} –{" "}
+                                          {errLastRow ? fmtDate(errLastRow.date) : ""}
                                         </span>
-                                      ) : null}
-                                      <span className="spark-dates mono">
-                                        {" "}
-                                        {own[0] ? fmtDate(own[0].date) : ""} – {errLastRow ? fmtDate(errLastRow.date) : ""}
-                                      </span>
-                                    </figcaption>
-                                    <Sparkline
-                                      rows={own}
-                                      field="errorRate"
-                                      onset={onset}
-                                      label={`${svc.service} error rate, ${own[0]?.date ?? ""} to ${errLastRow?.date ?? ""}: ${errFirst !== null ? fmtPct(errFirst) : "—"} to ${errLast !== null ? fmtPct(errLast) : "—"}${onset ? `, worse since ${onset}` : ""}`}
-                                    />
-                                  </figure>
-                                  <figure>
-                                    <figcaption>
-                                      p95 latency by day
-                                      {own[0]?.p95Ms !== null && errLastRow?.p95Ms != null ? (
-                                        <span className="spark-values mono">
+                                      </figcaption>
+                                      <Sparkline
+                                        rows={own}
+                                        field="errorRate"
+                                        onset={onset}
+                                        label={`${svc.service} error rate, ${own[0]?.date ?? ""} to ${errLastRow?.date ?? ""}: ${errFirst !== null ? fmtPct(errFirst) : "—"} to ${errLast !== null ? fmtPct(errLast) : "—"}${onset ? `, worse since ${onset}` : ""}`}
+                                      />
+                                    </figure>
+                                    <figure>
+                                      <figcaption>
+                                        p95 latency by day
+                                        {own[0]?.p95Ms !== null && errLastRow?.p95Ms != null ? (
+                                          <span className="spark-values mono">
+                                            {" "}
+                                            {own[0]!.p95Ms} → {errLastRow!.p95Ms} ms
+                                          </span>
+                                        ) : null}
+                                        <span className="spark-dates mono">
                                           {" "}
-                                          {own[0]!.p95Ms} → {errLastRow!.p95Ms} ms
+                                          {own[0] ? fmtDate(own[0].date) : ""} –{" "}
+                                          {errLastRow ? fmtDate(errLastRow.date) : ""}
                                         </span>
-                                      ) : null}
-                                      <span className="spark-dates mono">
-                                        {" "}
-                                        {own[0] ? fmtDate(own[0].date) : ""} – {errLastRow ? fmtDate(errLastRow.date) : ""}
-                                      </span>
-                                    </figcaption>
-                                    <Sparkline
-                                      rows={own}
-                                      field="p95"
-                                      onset={onset}
-                                      label={`${svc.service} p95 latency, ${own[0]?.date ?? ""} to ${errLastRow?.date ?? ""}: ${own[0]?.p95Ms ?? "—"} to ${errLastRow?.p95Ms ?? "—"} ms${onset ? `, worse since ${onset}` : ""}`}
-                                    />
-                                  </figure>
+                                      </figcaption>
+                                      <Sparkline
+                                        rows={own}
+                                        field="p95"
+                                        onset={onset}
+                                        label={`${svc.service} p95 latency, ${own[0]?.date ?? ""} to ${errLastRow?.date ?? ""}: ${own[0]?.p95Ms ?? "—"} to ${errLastRow?.p95Ms ?? "—"} ms${onset ? `, worse since ${onset}` : ""}`}
+                                      />
+                                    </figure>
+                                  </div>
                                 </div>
                               </td>
                             </tr>
@@ -710,7 +988,12 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
         ) : null}
 
         <details className="raw-details">
-          <summary>All rows ({data.rows.length})</summary>
+          <summary>
+            <span aria-hidden="true" className="raw-chev">
+              ▸
+            </span>{" "}
+            all rows ({data.rows.length})
+          </summary>
           <div className="raw-scroll" tabIndex={0} role="region" aria-label="All daily rows">
             <table className="raw-table">
               <thead>
@@ -721,7 +1004,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                   <th scope="col">Requests</th>
                   <th scope="col">Errors</th>
                   <th scope="col">Error rate</th>
-                  <th scope="col">p95</th>
+                  <th scope="col">P95</th>
                   <th scope="col">Cost</th>
                 </tr>
               </thead>
@@ -742,7 +1025,6 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             </table>
           </div>
         </details>
-
       </main>
     </div>
   );

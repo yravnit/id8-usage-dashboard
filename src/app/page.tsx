@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import Dashboard from "@/components/Dashboard";
-import { buildDashboard } from "@/lib/usage";
+import { loadDashboard } from "@/lib/usage";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +20,6 @@ export default async function Page({
     to: first(params.to),
     q: first(params.q),
   };
-  const data = buildDashboard(JSON.parse(readFileSync("data/service-usage.json", "utf8")) as unknown, filter);
+  const data = loadDashboard(filter);
   return <Dashboard initial={data} filter={filter} />;
 }

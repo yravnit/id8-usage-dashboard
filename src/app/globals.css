@@ -1,7 +1,10 @@
 @layer ui-sdk;
 
-/* Restyled per supplier references (D18): FinPoint dark frame + red-orange hero,
-   Zentra white rounded cards + pill nav, Aqua light gradient charts. */
+/* Dark frame with red-orange hero, white rounded cards, gradient charts. */
+:root {
+  interpolate-size: allow-keywords;
+}
+
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -11,27 +14,29 @@
   --border: #2e2e2e;
   --border-strong: #454545;
   --text: #fafaf9;
-  --text-2: #d6d3d1;
-  --text-3: #b8b3af;
+  --text-2: #e7e5e4;
+  --text-3: #d6d3d1;
   --accent: #ff4a1c;
   --accent-solid: #ff4a1c;
-  --accent-soft: #ffede3;
-  --accent-text: #9a3412;
-  --card-bg: #ffffff;
-  --card-text: #1c1917;
-  --card-text-2: #57534e;
-  --card-text-3: #6b6560;
-  --card-border: #e6e2de;
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px rgba(0, 0, 0, 0.18);
+  /* Degrading badge in dark: solid rose with white text. */
+  --accent-soft: #991b1b;
+  --accent-text: #ffffff;
+  --card-bg: #262626;
+  --card-text: #fafaf9;
+  --card-text-2: #e7e5e4;
+  --card-text-3: #d6d3d1;
+  --card-border: #383838;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
   --hero-grad: linear-gradient(135deg in oklab, #ff4a1c, #ff7a3d);
-  --hero-line: #431407;
-  --hero-fill-top: #431407;
-  --chart-line: #3b82f6;
+  --hero-line: #000000;
+  --hero-fill-top: #000000;
+  --chart-line: #60a5fa;
   --chart-fill-top: #60a5fa;
-  --good: #166534;
-  --good-soft: #dcfce7;
-  --bad: #991b1b;
-  --bad-soft: #fee2e2;
+  --good: #4ade80;
+  --good-soft: #14532d;
+  /* Bad pill in dark: solid rose with white text. */
+  --bad: #ffffff;
+  --bad-soft: #991b1b;
   --focus: #ff4a1c;
   --radius: 1.25rem;
 }
@@ -44,21 +49,22 @@
   --border: #e6e2de;
   --border-strong: #d6d3d1;
   --text: #1c1917;
-  --text-2: #57534e;
-  --text-3: #6b6560;
+  --text-2: #44403c;
+  --text-3: #57534e;
   --accent: #ea580c;
   --accent-solid: #ea580c;
   --accent-soft: #ffede3;
   --accent-text: #9a3412;
   --card-bg: #ffffff;
   --card-text: #1c1917;
-  --card-text-2: #57534e;
-  --card-text-3: #6b6560;
+  /* Secondary text on white cards. */
+  --card-text-2: #44403c;
+  --card-text-3: #44403c;
   --card-border: #e6e2de;
   --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.05), 0 8px 24px rgba(28, 25, 23, 0.06);
   --hero-grad: linear-gradient(135deg in oklab, #ff4a1c, #ff7a3d);
-  --hero-line: #431407;
-  --hero-fill-top: #431407;
+  --hero-line: #000000;
+  --hero-fill-top: #000000;
   --chart-line: #2f80ed;
   --chart-fill-top: #60a5fa;
   --good: #166534;
@@ -83,11 +89,21 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Noto Sans",
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
   font-size: 0.9375rem;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .mono {
@@ -115,6 +131,12 @@ body {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* Native date + search pills: no ring on mouse click. */
+.field input[type="date"]:focus-visible,
+.field input[type="search"]:focus-visible {
+  outline: none;
 }
 
 .sr-only {
@@ -148,21 +170,15 @@ main:focus {
   padding-block-end: 0.5rem;
 }
 
-.eyebrow {
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-
 .topbar h1 {
   margin: 0.125rem 0 0.25rem;
-  font-size: 2rem;
+  /* Fluid size keeps the one-line title inside the shell width. */
+  font-size: clamp(1rem, 8vw, 2rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
+  white-space: nowrap;
+  max-inline-size: 100%;
 }
 
 .topbar-actions {
@@ -171,7 +187,7 @@ main:focus {
   flex-wrap: wrap;
 }
 
-/* Alert: plain white card, no decorative dot or edge. */
+/* Alert: plain card, no decorative dot or edge. */
 .alert {
   margin-block-start: 1rem;
 }
@@ -186,9 +202,28 @@ main:focus {
 }
 
 .alert-card h2 {
-  margin: 0 0 0.375rem;
+  margin: 0;
   font-size: 1rem;
   font-weight: 650;
+}
+
+.alert-card h2::first-letter {
+  text-transform: uppercase;
+}
+
+.alert-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.375rem;
+}
+
+.alert-tri-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
 }
 
 .alert-card p {
@@ -199,7 +234,7 @@ main:focus {
 .alert-scope {
   margin-block-start: 0.5rem !important;
   font-size: 0.8125rem;
-  color: var(--card-text-3) !important;
+  color: var(--card-text-2) !important;
 }
 
 .empty-state {
@@ -239,6 +274,8 @@ main:focus {
   color: var(--card-text);
   padding: 1rem 1.25rem;
   min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .kpi h2 {
@@ -266,15 +303,15 @@ main:focus {
 .kpi-hero {
   background: var(--hero-grad);
   border-color: transparent;
-  color: #431407;
+  color: #000000;
 }
 
 .kpi-hero h2 {
-  color: #431407;
+  color: #000000;
 }
 
 .kpi-hero .kpi-value {
-  color: #431407;
+  color: #000000;
 }
 
 .hero-top {
@@ -287,7 +324,7 @@ main:focus {
 .hero-note {
   margin: 0.25rem 0 0.5rem;
   font-size: 0.8125rem;
-  color: #431407;
+  color: #000000;
 }
 
 /* Stock-style triangle deltas: triangle + number, colour reinforces. */
@@ -297,7 +334,7 @@ main:focus {
   gap: 0.375rem;
   padding: 0.35rem 0.75rem;
   border-radius: 999px;
-  background: #f5f5f4;
+  background: var(--surface-2);
   color: var(--card-text-2);
   font-size: 0.8125rem;
   font-weight: 600;
@@ -319,15 +356,250 @@ main:focus {
   color: #9a3412;
 }
 
+:root[data-theme="light"] .delta-pill {
+  background: #f5f5f4;
+}
+
 .area-chart,
 .sparkline {
   display: block;
   inline-size: 100%;
 }
 
+.chart-wrap {
+  position: relative;
+  margin-block-start: auto;
+}
+
+.chart-wrap svg:focus-visible {
+  outline-offset: 4px;
+}
+
+.chart-wrap svg {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+/* Draw-on (L->R): one clipped group (line + fill) revealed by a rect that
+   grows 0 -> full width, so fill and line stay aligned at every frame and
+   reveal speed tracks x, not path length. Animations start on mount and run
+   alongside the trend-shelf opening clip instead of hiding behind it. */
+.draw-on .draw-clip {
+  animation: draw-clip 0.55s linear both;
+}
+
+@keyframes draw-clip {
+  from {
+    width: 0;
+  }
+
+  to {
+    width: 520px;
+  }
+}
+
+.chart-tip {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-start: 0;
+  translate: -50% 0;
+  margin: 0;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--card-border);
+  color: var(--card-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: var(--card-shadow);
+  animation: tip-in 0.12s ease-out;
+}
+
+.chart-tip-left {
+  translate: -92% 0;
+}
+
+.chart-tip-start {
+  translate: 0 0;
+}
+
+.chart-tip-hero {
+  background: #000;
+  color: #fff;
+  border-color: #000;
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Page-load rise, staggered (reveal-N sets the delay). */
+.rise {
+  animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reveal-2 {
+  animation-delay: 0.05s;
+}
+
+.reveal-3 {
+  animation-delay: 0.12s;
+}
+
+.reveal-4 {
+  animation-delay: 0.19s;
+}
+
+.reveal-5 {
+  animation-delay: 0.26s;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Trend shelf: block-size 0 → auto slides the rows below down. */
+.trend-shelf {
+  block-size: 0;
+  overflow: hidden;
+  animation: shelf-open 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes shelf-open {
+  from {
+    block-size: 0;
+    opacity: 0.4;
+  }
+
+  to {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+
+.trend-grid {
+  animation: rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+}
+
+.trend-chev {
+  display: inline-block;
+  transition: transform 0.2s ease;
+}
+
+.trend-btn[aria-expanded="true"] .trend-chev {
+  transform: rotate(180deg);
+}
+
+.trend-btn:active {
+  transform: scale(0.97);
+}
+
+.alert-card-btn {
+  inline-size: 100%;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+.alert-card-btn:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.alert-card-btn:active {
+  transform: translateY(0) scale(0.995);
+}
+
+.kpi {
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.kpi:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    var(--card-shadow),
+    0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+main.is-loading .kpis,
+main.is-loading .alert {
+  opacity: 0.55;
+}
+
+.alert,
+.kpis {
+  transition: opacity 0.2s ease;
+}
+
+.row-flash {
+  animation: row-flash 2.4s ease-out;
+}
+
+@keyframes row-flash {
+  0% {
+    background: var(--accent-soft);
+  }
+
+  100% {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .trend-grid,
+  .trend-shelf,
+  .chart-tip,
+  .row-flash,
+  .draw-on .draw-clip {
+    animation: none;
+  }
+
+  .trend-shelf {
+    block-size: auto;
+  }
+
+  .kpi:hover,
+  .alert-card-btn:hover {
+    transform: none;
+  }
+}
+
 .area-chart-hero {
-  block-size: 11rem;
-  margin-block-start: 0.25rem;
+  aspect-ratio: 520 / 120;
+  min-block-size: 0;
+  margin-block-start: auto;
+  padding-block-start: 0.5rem;
+}
+
+/* All three KPI graphs render the same height (hero is 2fr wide, so its
+   natural aspect height is double the cards'); height wins over aspect. */
+.kpis .area-chart,
+.kpis .sparkline {
+  block-size: clamp(4rem, 12vw, 7.5rem);
 }
 
 .theme-btn {
@@ -338,9 +610,46 @@ main:focus {
   display: block;
 }
 
+.theme-icon {
+  display: inline-block;
+  animation: theme-icon-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center;
+}
+
+@keyframes theme-icon-in {
+  from {
+    opacity: 0;
+    transform: rotate(-60deg) scale(0.8);
+  }
+
+  to {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.copy-icon {
+  display: inline-block;
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.copy-btn.is-copied {
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.copy-btn.is-copied .copy-icon {
+  color: var(--good);
+  transform: scale(1.15);
+}
+
 .sparkline {
-  block-size: 3.5rem;
-  margin-block-start: 0.5rem;
+  aspect-ratio: 520 / 100;
+  min-block-size: 0;
+  margin-block-start: auto;
+  padding-block-start: 0.5rem;
 }
 
 .filters {
@@ -376,6 +685,13 @@ main:focus {
   font-size: 0.875rem;
 }
 
+.field input[type="search"],
+.field input[type="date"] {
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
 .field input[type="search"]:hover,
 .field input[type="date"]:hover {
   border-color: var(--border-strong);
@@ -389,6 +705,19 @@ main:focus {
   margin: 0;
   color: var(--bad);
   font-size: 0.875rem;
+  animation: error-in 0.25s ease-out both;
+}
+
+@keyframes error-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 :root[data-theme="dark"] .error {
@@ -416,6 +745,10 @@ main:focus {
 }
 
 .quality-pill {
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
   display: inline-flex;
   align-items: center;
   min-block-size: 2.25rem;
@@ -444,10 +777,14 @@ main:focus {
   position-anchor: --quality-pill;
   position-area: block-end span-inline-end;
   margin: 0;
-  max-inline-size: min(22rem, 90vw);
-  max-block-size: min(18rem, 70vh);
+  /* Fit the viewport: definite width (span-inline-end otherwise squeezes it
+     to the pill's width) and never taller than the screen minus a gutter.
+     position-try flip fallbacks did not trigger in-browser at 320px, so small
+     screens get a bottom-sheet layout below instead. */
+  inline-size: min(22rem, calc(100vw - 1rem));
+  max-block-size: min(18rem, calc(100dvh - 1rem));
   overflow: auto;
-  padding: 1rem 1.125rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--card-border);
   border-radius: var(--radius);
   background: var(--card-bg);
@@ -459,12 +796,23 @@ main:focus {
   display: none;
 }
 
-.quality-pop-title {
-  margin: 0 0 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--card-text-2);
-  text-transform: lowercase;
+/* Entry only: exit stays instant so native toggle/light-dismiss never strands the pill. */
+.quality-popover:popover-open {
+  opacity: 1;
+  transform: none;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quality-popover:popover-open {
+    @starting-style {
+      transform: none;
+    }
+  }
 }
 
 .quality-popover ul {
@@ -477,6 +825,20 @@ main:focus {
 .quality-popover li {
   padding-block: 0.125rem;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  /* Bottom sheet: pinned to the viewport bottom edge, so position and size
+     can never overflow sideways or downward at small widths. */
+  .quality-popover {
+    position: fixed;
+    inset: auto 0.5rem 0.5rem 0.5rem;
+    /* Anchor positioning still applies (position-anchor/area): reset it and
+       give a definite width, or the inline constraints collapse to ~pill width. */
+    position-anchor: none;
+    inline-size: auto;
+    max-block-size: calc(100dvh - 1rem);
+  }
 }
 
 /* Services table inside a white card. */
@@ -502,12 +864,11 @@ table {
 thead th {
   position: sticky;
   inset-block-start: 0;
-  background: #fafaf9;
+  background: var(--surface-2);
   color: var(--card-text-2);
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
   text-align: start;
   padding: 0.625rem 0.75rem;
   border-block-end: 1px solid var(--card-border);
@@ -527,8 +888,17 @@ tbody th {
   font-weight: 400;
 }
 
+tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+tbody tr:hover {
+  background: var(--surface-2);
+}
+
 tbody tr[data-status="degrading"] {
-  background: var(--accent-soft);
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .svc-name {
@@ -540,7 +910,7 @@ tbody tr[data-status="degrading"] {
 .svc-region {
   display: block;
   font-size: 0.75rem;
-  color: var(--card-text-3);
+  color: var(--card-text-2);
   font-weight: 400;
 }
 
@@ -565,6 +935,12 @@ tbody tr[data-status="degrading"] {
 }
 
 .trend-btn {
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    transform 0.15s ease;
+  white-space: nowrap;
   min-block-size: 2rem;
   padding-inline: 0.75rem;
   border: 1px solid var(--card-border);
@@ -580,11 +956,11 @@ tbody tr[data-status="degrading"] {
 .trend-btn:hover {
   color: var(--card-text);
   border-color: var(--border-strong);
-  background: #fafaf9;
+  background: var(--surface-2);
 }
 
 .trend-row td {
-  background: #fafaf9;
+  background: var(--surface-2);
 }
 
 .trend-grid {
@@ -612,13 +988,13 @@ tbody tr[data-status="degrading"] {
 }
 
 .spark-dates {
-  color: var(--card-text-3);
+  color: var(--card-text-2);
   font-weight: 400;
 }
 
 .spark-empty {
   margin: 0;
-  color: var(--card-text-3);
+  color: var(--card-text-2);
   font-size: 0.8125rem;
 }
 
@@ -638,10 +1014,27 @@ tbody tr[data-status="degrading"] {
 }
 
 .raw-details summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   padding: 0.75rem 1rem;
   font-weight: 600;
   font-size: 0.875rem;
   cursor: pointer;
+  list-style: none;
+}
+
+.raw-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.raw-chev {
+  display: inline-block;
+  transition: transform 0.2s ease;
+}
+
+.raw-details[open] .raw-chev {
+  transform: rotate(90deg);
 }
 
 .raw-scroll {
@@ -657,11 +1050,15 @@ tbody tr[data-status="degrading"] {
 }
 
 .raw-table thead th {
-  background: #fafaf9;
+  background: var(--surface-2);
 }
 
 /* ui-sdk slots: pill buttons/select on the frame, white menu. */
 [data-slot="button"] {
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
@@ -688,6 +1085,10 @@ tbody tr[data-status="degrading"] {
 }
 
 [data-slot="select-trigger"] {
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
@@ -733,7 +1134,12 @@ tbody tr[data-status="degrading"] {
 }
 
 [data-slot="select-item"][data-highlighted] {
-  background: #fafaf9;
+  background: var(--surface-2);
+}
+
+:root[data-theme="light"] [data-slot="select-item"][data-highlighted] {
+  /* Light menu is white; --surface-2 (#fafaf9) is invisible there. */
+  background: #e7e5e4;
 }
 
 [data-slot="select-item"][data-selected] {
@@ -809,7 +1215,7 @@ tbody tr[data-status="degrading"] {
   }
 
   .table-scroll tbody tr[data-status="degrading"] {
-    background: var(--accent-soft);
+    background: var(--surface-2);
   }
 
   .table-scroll tbody th,
@@ -841,6 +1247,15 @@ tbody tr[data-status="degrading"] {
   [data-slot="select-trigger"],
   .trend-btn {
     min-block-size: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Late on purpose: .error/.theme-icon are defined above this block and
+     would otherwise win over an earlier kill rule. */
+  .error,
+  .theme-icon {
+    animation: none;
   }
 }
 

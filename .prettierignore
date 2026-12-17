@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+build
+package-lock.json
+data/service-usage.json
+.agents
+next-env.d.ts
+*.tsbuildinfo

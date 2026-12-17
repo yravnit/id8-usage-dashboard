@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import rawUsage from "../../data/service-usage.json";
 
 export type UsageRow = {
   date: string;
@@ -31,14 +30,10 @@ export type PeriodSummary = {
 
 export type DayPoint = { date: string; value: number | null };
 
-export type DeltaBasis = "prior-period" | "split-half" | "none";
-
 export type PeriodDelta = {
   errorRate: number | null;
   p95Median: number | null;
   spend: number | null;
-  priorDays: number;
-  basis: DeltaBasis;
 };
 
 export type Insight =
@@ -109,7 +104,10 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
 }
 
-function profileDistance(row: UsageRow, profile: { medianRequests: number; medianP95: number; medianCost: number }): number {
+function profileDistance(
+  row: UsageRow,
+  profile: { medianRequests: number; medianP95: number; medianCost: number },
+): number {
   const rel = (value: number, reference: number) => (value - reference) / Math.max(1, Math.abs(reference));
   return (
     Math.abs(rel(row.requests, profile.medianRequests)) +
@@ -141,7 +139,14 @@ export function cleanRows(raw: unknown): { rows: UsageRow[]; issues: QualityIssu
     const requests = finiteNumber(item.requests);
     const errors = finiteNumber(item.errors);
     const cost = finiteNumber(item.cost_usd);
-    if (typeof item.date !== "string" || !DATE_RE.test(item.date) || typeof item.service !== "string" || requests === null || errors === null || cost === null) {
+    if (
+      typeof item.date !== "string" ||
+      !DATE_RE.test(item.date) ||
+      typeof item.service !== "string" ||
+      requests === null ||
+      errors === null ||
+      cost === null
+    ) {
       continue;
     }
     const p95 = finiteNumber(item.p95_ms);
@@ -159,7 +164,8 @@ export function cleanRows(raw: unknown): { rows: UsageRow[]; issues: QualityIssu
   const names = [...new Set(rows.map((r) => r.service.toLowerCase()))].filter(Boolean);
   for (const row of rows) {
     const normalized = row.service.trim().replace(/\s+/g, " ").toLowerCase();
-    if (row.service !== normalized) issues.push({ type: "name-normalised", date: row.date, from: row.service, to: normalized });
+    if (row.service !== normalized)
+      issues.push({ type: "name-normalised", date: row.date, from: row.service, to: normalized });
     row.service = normalized;
   }
 
@@ -199,7 +205,14 @@ export function cleanRows(raw: unknown): { rows: UsageRow[]; issues: QualityIssu
 
   for (const row of rows) {
     if (row.p95Ms === null) issues.push({ type: "missing-p95", date: row.date, service: row.service });
-    if (row.costUsd < 0) issues.push({ type: "negative-cost", date: row.date, service: row.service, region: row.region, amount: row.costUsd });
+    if (row.costUsd < 0)
+      issues.push({
+        type: "negative-cost",
+        date: row.date,
+        service: row.service,
+        region: row.region,
+        amount: row.costUsd,
+      });
   }
 
   const finalSeen = new Set<string>();
@@ -226,13 +239,7 @@ export function summarize(rows: UsageRow[]): PeriodSummary {
   };
 }
 
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function deltaOf(before: PeriodSummary, now: PeriodSummary) {
+function deltaOf(before: PeriodSummary, now: PeriodSummary): PeriodDelta {
   const rel = (n: number, b: number) => (b === 0 ? null : n / b - 1);
   return {
     // Percentage-point change: an absolute difference of rates, not a ratio.
@@ -242,26 +249,21 @@ function deltaOf(before: PeriodSummary, now: PeriodSummary) {
   };
 }
 
-function periodDelta(rows: UsageRow[], from: string, to: string): PeriodDelta {
-  const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
-  if (span <= 0) return { errorRate: null, p95Median: null, spend: null, priorDays: 0, basis: "none" };
-  const priorTo = addDays(from, -1);
-  const priorFrom = addDays(priorTo, -(span - 1));
-  const priorRows = rows.filter((r) => r.date >= priorFrom && r.date <= priorTo);
-  const prior = summarize(priorRows);
-  const current = summarize(rows.filter((r) => r.date >= from && r.date <= to));
-  if (prior.days > 0) return { ...deltaOf(prior, current), priorDays: span, basis: "prior-period" };
-  // No preceding period (e.g. the full 30-day landing view): fall back to
-  // comparing the second half of the selected period with the first half so
-  // the landing view still shows a direction, like a stock ticker.
-  const dates = [...new Set(rows.filter((r) => r.date >= from && r.date <= to).map((r) => r.date))].sort();
-  if (dates.length >= 2) {
-    const mid = dates[Math.floor(dates.length / 2)]!;
-    const first = summarize(rows.filter((r) => r.date >= from && r.date < mid));
-    const second = summarize(rows.filter((r) => r.date >= mid && r.date <= to));
-    if (first.days > 0) return { ...deltaOf(first, second), priorDays: Math.floor(span / 2), basis: "split-half" };
-  }
-  return { errorRate: null, p95Median: null, spend: null, priorDays: span, basis: "none" };
+/**
+ * The one delta definition used everywhere on the page: latest 7 days of
+ * data vs the 7 days before, on the given scope. Alert triangles and KPI
+ * triangles read the same numbers, so they can never disagree.
+ */
+function last7Delta(rows: UsageRow[], latestDate: string): PeriodDelta {
+  const sorted = [...new Set(rows.map((r) => r.date))].sort();
+  const nowDates = sorted.filter((d) => d <= latestDate).slice(-7);
+  if (nowDates.length < 7) return { errorRate: null, p95Median: null, spend: null };
+  const beforeDates = sorted.filter((d) => d < nowDates[0]!).slice(-7);
+  if (beforeDates.length === 0) return { errorRate: null, p95Median: null, spend: null };
+  const last = summarize(rows.filter((r) => nowDates.includes(r.date)));
+  const before = summarize(rows.filter((r) => beforeDates.includes(r.date)));
+  if (last.days === 0 || before.days === 0) return { errorRate: null, p95Median: null, spend: null };
+  return deltaOf(before, last);
 }
 
 function worseInsight(serviceRows: UsageRow[], service: string, region: string): Insight {
@@ -298,7 +300,10 @@ function worseInsight(serviceRows: UsageRow[], service: string, region: string):
   };
 }
 
-export function buildDashboard(raw: unknown, filter?: { service?: string | null; from?: string | null; to?: string | null; q?: string | null }): DashboardData {
+export function buildDashboard(
+  raw: unknown,
+  filter?: { service?: string | null; from?: string | null; to?: string | null; q?: string | null },
+): DashboardData {
   const { rows, issues, rawCount } = cleanRows(raw);
   const services = [...new Set(rows.map((r) => r.service))].sort();
   const regions = services.map((service) => {
@@ -327,13 +332,14 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
   });
 
   const summary = summarize(filtered);
-  // Prior period uses the same service/search filter; only the date window moves.
+  // Latest 7 days vs the 7 before, same service/search scope.
+  // Date filters never change it — it always describes current health.
   const scopedRows = rows.filter((row) => {
     if (serviceFilter && row.service !== serviceFilter) return false;
     if (selectedServices && !selectedServices.includes(row.service)) return false;
     return true;
   });
-  const prior = periodDelta(scopedRows, fromFilter ?? dateFrom, toFilter ?? dateTo);
+  const prior = last7Delta(scopedRows, dateTo);
 
   const serviceSummaries: ServiceSummary[] = services
     .filter((s) => !serviceFilter || s === serviceFilter)
@@ -359,7 +365,9 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
         insight,
       };
     })
-    .sort((a, b) => (a.status === "degrading" ? 0 : 1) - (b.status === "degrading" ? 0 : 1) || b.errorRate - a.errorRate);
+    .sort(
+      (a, b) => (a.status === "degrading" ? 0 : 1) - (b.status === "degrading" ? 0 : 1) || b.errorRate - a.errorRate,
+    );
 
   const insights = serviceSummaries.flatMap((s) => (s.insight.kind === "degrading" ? [s.insight] : []));
 
@@ -393,11 +401,7 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
 let cache: DashboardData | null = null;
 
 export function loadDashboard(filter?: Parameters<typeof buildDashboard>[1]): DashboardData {
-  if (!cache) {
-    const file = join(process.cwd(), "data", "service-usage.json");
-    cache = buildDashboard(JSON.parse(readFileSync(file, "utf8")));
-  }
+  if (!cache) cache = buildDashboard(rawUsage);
   if (!filter) return cache;
-  const raw = JSON.parse(readFileSync(join(process.cwd(), "data", "service-usage.json"), "utf8")) as unknown;
-  return buildDashboard(raw, filter);
+  return buildDashboard(rawUsage, filter);
 }

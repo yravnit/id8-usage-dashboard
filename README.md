@@ -9,9 +9,9 @@ npm install   # once
 npm run dev   # http://localhost:3000
 ```
 
-Other scripts: `npm test`, `npm run build`, `npm start`.
+Other scripts: `npm test`, `npm run build`, `npm start`, `npm run lint`, `npm run format`.
 
-Stack: Next.js (App Router, TypeScript), plain CSS custom properties, `@ui-sdk/react` + `@ui-sdk/core`. The API (`GET /api/usage`) reads `data/service-usage.json` on the server — no database or build-data step.
+Stack: Next.js (App Router, TypeScript), plain CSS custom properties, `@ui-sdk/react` + `@ui-sdk/core`. The API (`GET /api/usage`) and the page read `data/service-usage.json` — no database, environment variables or build-data step. Deployable as-is on Vercel: import the repo, framework preset Next.js, no settings to change.
 
 ## What it does
 
@@ -41,3 +41,5 @@ The insight rule uses fixed thresholds (1.5×) tuned for this dataset. With more
 ## Project notes
 
 `HANDOFF.md` is the ledger: decisions, ticket graph, work log. `AGENTS.md` holds the agent rules.
+
+Linting and formatting: ESLint (`eslint-config-next`) and Prettier (`.prettierrc.json`, 120-col). Run `npm run lint` and `npm run format` before committing.
