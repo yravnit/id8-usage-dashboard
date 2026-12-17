@@ -134,6 +134,14 @@ test("error-rate delta is a percentage-point difference, scoped to the service f
   assert.ok(reports.summary.delta.errorRate !== null && Math.abs(reports.summary.delta.errorRate) < 0.002);
 });
 
+test("landing view (full dataset) still yields triangle deltas via split-half", () => {
+  const data = buildDashboard(raw);
+  assert.equal(data.summary.delta.basis, "split-half");
+  assert.ok(data.summary.delta.errorRate !== null && data.summary.delta.errorRate > 0);
+  assert.ok(data.summary.delta.p95Median !== null && data.summary.delta.p95Median > 0);
+  assert.ok(data.summary.delta.spend !== null);
+});
+
 test("inverted date range yields no rows, no deltas and no degrading badge", () => {
   const data = buildDashboard(raw, { from: "2026-10-30", to: "2026-10-01" });
   assert.equal(data.rows.length, 0);

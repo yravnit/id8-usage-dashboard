@@ -31,11 +31,14 @@ export type PeriodSummary = {
 
 export type DayPoint = { date: string; value: number | null };
 
+export type DeltaBasis = "prior-period" | "split-half" | "none";
+
 export type PeriodDelta = {
   errorRate: number | null;
   p95Median: number | null;
   spend: number | null;
   priorDays: number;
+  basis: DeltaBasis;
 };
 
 export type Insight =
@@ -229,22 +232,36 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function periodDelta(rows: UsageRow[], from: string, to: string): PeriodDelta {
-  const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
-  if (span <= 0) return { errorRate: null, p95Median: null, spend: null, priorDays: 0 };
-  const priorTo = addDays(from, -1);
-  const priorFrom = addDays(priorTo, -(span - 1));
-  const prior = summarize(rows.filter((r) => r.date >= priorFrom && r.date <= priorTo));
-  const current = summarize(rows.filter((r) => r.date >= from && r.date <= to));
-  const rel = (now: number, before: number) => (before === 0 ? null : now / before - 1);
+function deltaOf(before: PeriodSummary, now: PeriodSummary) {
+  const rel = (n: number, b: number) => (b === 0 ? null : n / b - 1);
   return {
     // Percentage-point change: an absolute difference of rates, not a ratio.
-    errorRate: prior.requests > 0 && current.requests > 0 ? current.errorRate - prior.errorRate : null,
-    p95Median:
-      current.p95Median !== null && prior.p95Median ? rel(current.p95Median, prior.p95Median) : null,
-    spend: prior.cost !== 0 ? rel(current.cost, prior.cost) : null,
-    priorDays: span,
+    errorRate: before.requests > 0 && now.requests > 0 ? now.errorRate - before.errorRate : null,
+    p95Median: now.p95Median !== null && before.p95Median ? rel(now.p95Median, before.p95Median) : null,
+    spend: before.cost !== 0 ? rel(now.cost, before.cost) : null,
   };
+}
+
+function periodDelta(rows: UsageRow[], from: string, to: string): PeriodDelta {
+  const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
+  if (span <= 0) return { errorRate: null, p95Median: null, spend: null, priorDays: 0, basis: "none" };
+  const priorTo = addDays(from, -1);
+  const priorFrom = addDays(priorTo, -(span - 1));
+  const priorRows = rows.filter((r) => r.date >= priorFrom && r.date <= priorTo);
+  const prior = summarize(priorRows);
+  const current = summarize(rows.filter((r) => r.date >= from && r.date <= to));
+  if (prior.days > 0) return { ...deltaOf(prior, current), priorDays: span, basis: "prior-period" };
+  // No preceding period (e.g. the full 30-day landing view): fall back to
+  // comparing the second half of the selected period with the first half so
+  // the landing view still shows a direction, like a stock ticker.
+  const dates = [...new Set(rows.filter((r) => r.date >= from && r.date <= to).map((r) => r.date))].sort();
+  if (dates.length >= 2) {
+    const mid = dates[Math.floor(dates.length / 2)]!;
+    const first = summarize(rows.filter((r) => r.date >= from && r.date < mid));
+    const second = summarize(rows.filter((r) => r.date >= mid && r.date <= to));
+    if (first.days > 0) return { ...deltaOf(first, second), priorDays: Math.floor(span / 2), basis: "split-half" };
+  }
+  return { errorRate: null, p95Median: null, spend: null, priorDays: span, basis: "none" };
 }
 
 function worseInsight(serviceRows: UsageRow[], service: string, region: string): Insight {

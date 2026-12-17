@@ -407,7 +407,11 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                   ) : null}
                 </div>
                 <p className="kpi-value">{fmtPct(data.summary.errorRate)}</p>
-                <p className="hero-note">vs prior period · {humanRange(scopedFrom, scopedTo)}</p>
+                <p className="hero-note">
+                  {data.summary.delta.basis === "split-half"
+                    ? `second half vs first half · ${humanRange(scopedFrom, scopedTo)}`
+                    : `vs prior period · ${humanRange(scopedFrom, scopedTo)}`}
+                </p>
                 {data.trend.length >= 2 ? (
                   <AreaChart
                     values={data.trend.map((t) => t.errorRate)}
@@ -549,10 +553,10 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               popoverTarget="quality-popover"
               aria-label={`data quality: ${qualityText()}. ${qualityDetails.length} fixes.`}
             >
-              {qualityText()}
+              data cleaned · {qualityDetails.length} fix{qualityDetails.length === 1 ? "" : "es"}
             </button>
             <div id="quality-popover" popover="auto" className="quality-popover" role="dialog" aria-label="data fixes">
-              <p className="quality-pop-title">what was fixed</p>
+              <p className="quality-pop-title">what was fixed · {qualityText()}</p>
               <ul>
                 {qualityDetails.map((text, i) => (
                   <li key={i} className="mono">{text}</li>
