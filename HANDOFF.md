@@ -1,6 +1,6 @@
 # HANDOFF
 
-**State:** App built through T6. `D5` removed with the t3.chat sampling note (site returned HTTP 429). Next: browser pass at 320/390/768/1280px, then T8.
+**State:** T1–T7 done. T8: README written, favicon added; creating the public GitHub repo next.
 
 ## Decisions
 
@@ -45,7 +45,7 @@ None.
 | T4 | [blocker] Core slice — morning screen: insight callout, KPI trio, service filter, per-service breakdown, data-quality strip, Copy morning brief; wired to API | T3 | T5, T6, T7 | done | Real data in browser; filter changes numbers and URL; brief copies; 320–1280px pass |
 | T5 | Stretch slice — date range + text search, URL state for all filters | T4 | T7 | done | Filters round-trip through API and URL; covered by a test |
 | T6 | Stretch slice — expandable per-service trend (daily error rate and p95) | T4 | T7 | done | Expanding a row shows its daily series matching the data layer; covered by a test |
-| T7 | [blocker] Polish + verification: loading/empty/error states, keyboard and a11y, MWG cross-check, browser screenshots | T4, T5, T6 | T8 | doing | Checklist in log with evidence; clean console |
+| T7 | [blocker] Polish + verification: loading/empty/error states, keyboard and a11y, MWG cross-check, browser screenshots | T4, T5, T6 | T8 | done | Checklist in log with evidence; clean console |
 | T8 | README, final HANDOFF, public GitHub repo, commit per ticket | T7 | — | blocked | Public URL opens; README steps work from a clean clone |
 
 ## Work log
@@ -55,4 +55,5 @@ None.
 | 2026-12-17 | — | Installed `ui-sdk`, `modern-web-guidance` in `.agents/skills/`; added `skills-lock.json`; copied raw data to `data/service-usage.json` | Source hash matches; 2 skill dirs present |
 | 2026-12-17 | — | Profiled data file; recorded data notes, decisions D1–15, ticket graph | Reviewed against brief; no open questions |
 | 2026-12-17 | T1–T6 | Next.js 16.5.3 scaffold; `usage.ts` cleaning/aggregation/insight; `GET /api/usage`; morning screen with filters, quality strip, copy brief, trends; dark-default + light toggle | `npm test` 10/10 pass; `npx tsc --noEmit` clean; `npm run build` pass; dev server: `/` 200, `/api/usage` 200 (240 rows, `search` insight) |
-| 2026-12-17 | T7 | Browser pass pending; D5 row and t3.chat mentions removed (site still HTTP 429) | grep: 0 matches |
+| 2026-12-17 | T7 | Browser pass: screenshots at 320/390/768/1280px (dark + light); service/search/date filters, trend expand, reset exercised via CDP; keyboard Tab shows 2px solid focus outline; mono numerals switched to system stack (Geist Mono rendered spaced digits); table header cells left-aligned; D5 row removed | Console clean except favicon 404 (fixed with `icon.svg`); `npm test` 10/10; `npm run build` pass |
+| 2026-12-17 | T8 | README written (run steps, rough edges + handling, one thing to change); per-ticket commits T1–T4; T5/T6 landed inside the T4 slice files | git log T1 f273c8f, T2 5560863, T3 2332465, T4 8458118 |
