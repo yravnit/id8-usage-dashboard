@@ -27,10 +27,49 @@ function fmtPct(rate: number, digits = 2): string {
   return `${(rate * 100).toFixed(digits)}%`;
 }
 
-function fmtDelta(delta: number | null, format: (n: number) => string): string {
-  if (delta === null || !Number.isFinite(delta)) return "no prior period";
-  const sign = delta > 0 ? "↑ +" : delta < 0 ? "↓ −" : "";
-  return `${sign}${format(Math.abs(delta))} vs prior`;
+function deltaText(delta: number | null, format: (n: number) => string): string | null {
+  if (delta === null || !Number.isFinite(delta) || delta === 0) return null;
+  const tri = delta > 0 ? "▲" : "▼";
+  return `${tri} ${format(Math.abs(delta))}`;
+}
+
+function MoonIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10v-.038c-.001-.445-.296-.835-.724-.958-.428-.123-.885.052-1.122.428c-1.205 1.911-3.457 2.891-5.678 2.47-2.22-.422-3.956-2.158-4.378-4.378-.421-2.221.559-4.473 2.47-5.678c.376-.237.551-.694.428-1.122-.123-.428-.513-.723-.958-.724z"
+        opacity=".28"
+      />
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M13.477 2.464c.309.458.188 1.079-.27 1.388c-1.674 1.127-2.506 3.15-2.11 5.129.396 1.979 1.942 3.525 3.921 3.921 1.979.396 4.002-.436 5.129-2.11c.309-.458.931-.579 1.389-.269.459.309.579.931.27 1.389c-1.579 2.341-4.41 3.504-7.179 2.949-2.769-.555-4.933-2.719-5.488-5.488-.555-2.769.609-5.6 2.95-7.179c.458-.309 1.079-.188 1.388.27Z"
+        clipRule="evenodd"
+      />
+    </svg>
+  );
+}
+
+function SunIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+      <g clipPath="url(#icon-sun-a)">
+        <path fill="currentColor" d="M12 5c-3.866 0-7 3.134-7 7s3.134 7 7 7 7-3.134 7-7-3.134-7-7-7Z" opacity=".28" />
+        <path
+          fill="currentColor"
+          fillRule="evenodd"
+          d="M12 0c.5523 0 1 .4477 1 1v1c0 .5523-.4477 1-1 1s-1-.4477-1-1V1c0-.5523.4477-1 1-1ZM3.5147 3.5147c.3905-.3905 1.0237-.3905 1.4142 0l.7071.7071c.3906.3906.3906 1.0237 0 1.4142-.3905.3906-1.0236.3906-1.4142 0l-.707-.707c-.3906-.3906-1.0238.3906-1.4143Zm16.9706 0c.3905.3905.3905 1.0237 0 1.4142l-.7071.7071c-.3906.3906-1.0237.3906-1.4142 0-.3906-.3905-.3906-1.0236 0-1.4142l.7071-.707c.3905-.3906 1.0237-.3906 1.4142 0ZM0 12c0-.5523.4477-1 1-1h1c.5523 0 1 .4477 1 1s-.4477 1-1 1H1c-.5523 0-1-.4477-1-1Zm21 0c0-.5523.4477-1 1-1h1c.5523 0 1 .4477 1 1s-.4477 1-1 1h-1c-.5523 0-1-.4477-1-1ZM5.636 18.364c.3906.3905.3906 1.0236 0 1.4142l-.707.7071c-.3906.3905-1.0238.3905-1.4143 0s-.3905-1.0237 0-1.4142l.7071-.7071c.3906-.3906 1.0237-.3906 1.4142 0Zm12.728 0c.3905-.3906 1.0236-.3906 1.4142 0l.7071.7071c.3905.3905 1.0237.3905 1.4142s-1.0237.3905-1.4142 0l-.7071-.7071c-.3906-.3906-.3906-1.0237 0-1.4142ZM12 21c.5523 0 1 .4477 1 1v1c0 .5523-.4477 1-1 1s-1-.4477-1-1v-1c0-.5523.4477-1 1-1Z"
+          clipRule="evenodd"
+        />
+      </g>
+      <defs>
+        <clipPath id="icon-sun-a">
+          <path fill="currentColor" d="M0 0h24v24H0z" />
+        </clipPath>
+      </defs>
+    </svg>
+  );
 }
 
 function fmtDate(iso: string): string {
@@ -287,9 +326,6 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
         <div>
           <p className="eyebrow">Service usage</p>
           <h1>Morning brief</h1>
-          <p className="subtitle">
-            {initial.meta.dateFrom} → {initial.meta.dateTo} · {fmtInt(initial.meta.cleanRows)} observations · {initial.meta.services.length} services
-          </p>
         </div>
         <div className="topbar-actions">
           <Button type="button" onClick={copyBrief} pendingAnnouncement="Copying brief"> <span aria-hidden="true">⧉</span> {copied ? "Copied" : "Copy morning brief"}
@@ -300,8 +336,10 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             pendingAnnouncement="Switching theme"
             aria-pressed={theme === "light"}
             aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            className="theme-btn"
           >
-            {theme === "dark" ? "Light theme" : "Dark theme"}
+            <span className="sr-only">{theme === "dark" ? "Light theme" : "Dark theme"}</span>
+            <span aria-hidden="true">{theme === "dark" ? <SunIcon /> : <MoonIcon />}</span>
           </Button>
         </div>
       </header>
@@ -324,10 +362,7 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
                 degraded.map((insight) =>
                   insight.kind === "degrading" ? (
                     <div key={insight.service} className="alert-card">
-                      <h2>
-                        <span className="alert-dot" aria-hidden="true" />
-                        {insight.service} is getting worse
-                      </h2>
+                      <h2>{insight.service} is getting worse</h2>
                       <p>
                         Error rate {fmtPct(insight.errorRateBefore)} → {fmtPct(insight.errorRateNow)}, p95 {Math.round(insight.p95Before)} →
                         {" "}
@@ -365,12 +400,14 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               <article className="kpi kpi-hero">
                 <div className="hero-top">
                   <h2>Error rate</h2>
-                  <span className="delta-pill delta-on-hero">
-                    {fmtDelta(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}
-                  </span>
+                  {deltaText(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`) ? (
+                    <span className="delta-pill delta-on-hero mono">
+                      {deltaText(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}
+                    </span>
+                  ) : null}
                 </div>
                 <p className="kpi-value">{fmtPct(data.summary.errorRate)}</p>
-                <p className="hero-note">vs prior equal period</p>
+                <p className="hero-note">vs prior period · {humanRange(scopedFrom, scopedTo)}</p>
                 {data.trend.length >= 2 ? (
                   <AreaChart
                     values={data.trend.map((t) => t.errorRate)}
@@ -383,11 +420,13 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               <article className="kpi">
                 <div className="kpi-head">
                   <h2>Latency (median p95)</h2>
-                  <span
-                    className={`delta-pill ${data.summary.delta.p95Median === null ? "" : data.summary.delta.p95Median > 0 ? "is-bad" : "is-good"}`}
-                  >
-                    {fmtDelta(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}
-                  </span>
+                  {deltaText(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`) ? (
+                    <span
+                      className={`delta-pill mono ${data.summary.delta.p95Median! > 0 ? "is-bad" : "is-good"}`}
+                    >
+                      {deltaText(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}
+                    </span>
+                  ) : null}
                 </div>
                 <p className="kpi-value">{data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}</p>
                 {data.trend.length >= 2 ? (
@@ -402,11 +441,13 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               <article className="kpi">
                 <div className="kpi-head">
                   <h2>Spend</h2>
-                  <span
-                    className={`delta-pill ${data.summary.delta.spend === null ? "" : data.summary.delta.spend > 0 ? "is-bad" : "is-good"}`}
-                  >
-                    {fmtDelta(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}
-                  </span>
+                  {deltaText(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`) ? (
+                    <span
+                      className={`delta-pill mono ${data.summary.delta.spend! > 0 ? "is-bad" : "is-good"}`}
+                    >
+                      {deltaText(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}
+                    </span>
+                  ) : null}
                 </div>
                 <p className="kpi-value">{fmtMoney(data.summary.cost)}</p>
                 {data.trend.length >= 2 ? (
@@ -501,6 +542,24 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
               Reset
             </Button>
           </div>
+          <div className="quality-pill-wrap">
+            <button
+              type="button"
+              className="quality-pill mono"
+              popoverTarget="quality-popover"
+              aria-label={`data quality: ${qualityText()}. ${qualityDetails.length} fixes.`}
+            >
+              {qualityText()}
+            </button>
+            <div id="quality-popover" popover="auto" className="quality-popover" role="dialog" aria-label="data fixes">
+              <p className="quality-pop-title">what was fixed</p>
+              <ul>
+                {qualityDetails.map((text, i) => (
+                  <li key={i} className="mono">{text}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
           {loading ? <p aria-live="polite">Updating…</p> : null}
           {error ? (
             <p role="alert" className="error">
@@ -511,20 +570,6 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
             </p>
           ) : null}
         </form>
-
-        <div className="quality-row">
-          <p className="quality">{qualityText()}</p>
-          {qualityDetails.length > 0 ? (
-            <details className="quality-details">
-              <summary>What was fixed</summary>
-              <ul>
-                {qualityDetails.map((text, i) => (
-                  <li key={i} className="mono">{text}</li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </div>
 
         {!isEmpty ? (
           <section className="table-wrap" aria-labelledby="services-heading">
@@ -694,11 +739,6 @@ export default function Dashboard({ initial, filter: initialFilter }: Props) {
           </div>
         </details>
 
-        <footer className="foot">
-          <p>
-            Source: <span className="mono">data/service-usage.json</span> · API: <span className="mono">/api/usage</span>
-          </p>
-        </footer>
       </main>
     </div>
   );
