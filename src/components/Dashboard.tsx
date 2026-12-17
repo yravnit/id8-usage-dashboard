@@ -1,11 +1,8 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
-  Collapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger,
   Select,
   SelectContent,
   SelectItem,
@@ -13,6 +10,8 @@ import {
   SelectValue,
 } from "./ui-sdk-bridge";
 import type { DashboardData, UsageRow } from "@/lib/usage";
+
+type Filter = { service: string | null; from: string | null; to: string | null; q: string | null };
 
 function fmtInt(n: number): string {
   return n.toLocaleString("en-US");
@@ -30,7 +29,7 @@ function fmtPct(rate: number, digits = 2): string {
 
 function fmtDelta(delta: number | null, format: (n: number) => string): string {
   if (delta === null || !Number.isFinite(delta)) return "no prior period";
-  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  const sign = delta > 0 ? "+" : delta < 0 ? "-" : "";
   return `${sign}${format(Math.abs(delta))} vs prior`;
 }
 
@@ -39,13 +38,17 @@ function fmtDate(iso: string): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
-function Sparkline({ rows, field }: { rows: UsageRow[]; field: "errorRate" | "p95" }) {
+function humanRange(from: string, to: string): string {
+  return `${fmtDate(from)} to ${fmtDate(to)}`;
+}
+
+function Sparkline({ rows, field, label, onset }: { rows: UsageRow[]; field: "errorRate" | "p95"; label: string; onset?: string }) {
   const points = rows.map((r) => {
     if (field === "errorRate") return r.requests > 0 ? r.errors / r.requests : null;
     return r.p95Ms;
   });
   const values = points.filter((v): v is number => v !== null);
-  if (values.length < 2) return <p className="spark-empty">Not enough data</p>;
+  if (rows.length < 2 || values.length < 2) return <p className="spark-empty">Not enough data</p>;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const range = max - min || 1;
@@ -65,33 +68,42 @@ function Sparkline({ rows, field }: { rows: UsageRow[]; field: "errorRate" | "p9
     current += `${current ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `;
   });
   if (current) segments.push(current);
+  const onsetIndex = onset ? rows.findIndex((r) => r.date >= onset) : -1;
+  const onsetX = onsetIndex > 0 ? onsetIndex * step : null;
   return (
-    <svg className="sparkline" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${field === "errorRate" ? "Error rate" : "Latency"} trend`} preserveAspectRatio="none">
+    <svg className="sparkline" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={label} preserveAspectRatio="none">
       {segments.map((d, i) => (
         <path key={i} d={d} fill="none" stroke="var(--accent)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
       ))}
+      {onsetX !== null ? (
+        <line x1={onsetX} y1={0} x2={onsetX} y2={h} stroke="var(--accent-text)" strokeWidth="1.5" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+      ) : null}
     </svg>
   );
 }
 
 type Props = {
   initial: DashboardData;
-  filter: { service: string | null; from: string | null; to: string | null; q: string | null };
+  filter: Filter;
 };
 
-export default function Dashboard({ initial, filter }: Props) {
+export default function Dashboard({ initial, filter: initialFilter }: Props) {
   const [data, setData] = useState<DashboardData>(initial);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [searchInput, setSearchInput] = useState(filter.q ?? "");
-  const [fromInput, setFromInput] = useState(filter.from ?? initial.meta.dateFrom);
-  const [toInput, setToInput] = useState(filter.to ?? initial.meta.dateTo);
+  const [searchInput, setSearchInput] = useState(initialFilter.q ?? "");
+  const [fromInput, setFromInput] = useState(initialFilter.from ?? initial.meta.dateFrom);
+  const [toInput, setToInput] = useState(initialFilter.to ?? initial.meta.dateTo);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Single source of truth for every control. Each control patches this object;
+  // URL and fetch both derive from it, so filters always compose.
+  const [applied, setApplied] = useState<Filter>(initialFilter);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seqRef = useRef(0);
 
-  const services = useMemo(() => initial.meta.services, [initial]);
-  const currentService = filter.service ?? "";
+  const services = initial.meta.services;
 
   useEffect(() => {
     const stored = localStorage.getItem("theme");
@@ -105,37 +117,60 @@ export default function Dashboard({ initial, filter }: Props) {
     document.documentElement.dataset.theme = resolved;
   }, []);
 
-  useEffect(() => {
-    setData(initial);
-  }, [initial]);
-
-  const push = useCallback(
-    (next: { service?: string | null; from?: string | null; to?: string | null; q?: string | null }) => {
-      const params = new URLSearchParams();
-      const service = next.service !== undefined ? next.service : filter.service;
-      const from = next.from !== undefined ? next.from : filter.from;
-      const to = next.to !== undefined ? next.to : filter.to;
-      const q = next.q !== undefined ? next.q : filter.q;
-      if (service) params.set("service", service);
-      if (from) params.set("from", from);
-      if (to) params.set("to", to);
-      if (q) params.set("q", q);
-      const query = params.toString();
+  const fetchData = useCallback(async (next: Filter) => {
+    const params = new URLSearchParams();
+    if (next.service) params.set("service", next.service);
+    if (next.from) params.set("from", next.from);
+    if (next.to) params.set("to", next.to);
+    if (next.q) params.set("q", next.q);
+    const query = params.toString();
+    const seq = ++seqRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/usage${query ? `?${query}` : ""}`);
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      const json = (await res.json()) as DashboardData;
+      if (seq !== seqRef.current) return;
+      setData(json);
+      // Commit the URL only after a successful fetch, so it never claims a
+      // filter the numbers on screen don't reflect.
       window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
-      const url = `/api/usage${query ? `?${query}` : ""}`;
-      setLoading(true);
-      setError(null);
-      fetch(url)
-        .then(async (res) => {
-          if (!res.ok) throw new Error(`Request failed (${res.status})`);
-          return (await res.json()) as DashboardData;
-        })
-        .then((json) => setData(json))
-        .catch((e) => setError(e instanceof Error ? e.message : "Could not load data."))
-        .finally(() => setLoading(false));
+    } catch {
+      if (seq !== seqRef.current) return;
+      setError("Couldn't refresh data. Check your connection and try again.");
+    } finally {
+      if (seq === seqRef.current) setLoading(false);
+    }
+  }, []);
+
+  const patch = useCallback(
+    (partial: Partial<Filter>) => {
+      setApplied((prev) => {
+        const next = { ...prev, ...partial };
+        // Dates land immediately; text search debounces 300ms.
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        if ("q" in partial) {
+          debounceRef.current = setTimeout(() => void fetchData(next), 300);
+        } else {
+          void fetchData(next);
+        }
+        return next;
+      });
     },
-    [filter],
+    [fetchData],
   );
+
+  const filterActive =
+    applied.service !== null || applied.q !== null || applied.from !== null || applied.to !== null;
+
+  const resetFilters = () => {
+    setSearchInput("");
+    setFromInput(initial.meta.dateFrom);
+    setToInput(initial.meta.dateTo);
+    setApplied({ service: null, from: null, to: null, q: null });
+    void fetchData({ service: null, from: null, to: null, q: null });
+  };
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -148,9 +183,19 @@ export default function Dashboard({ initial, filter }: Props) {
     }
   };
 
+  const scopedFrom = applied.from ?? initial.meta.dateFrom;
+  const scopedTo = applied.to ?? initial.meta.dateTo;
+  const scopedLabel = applied.service ?? (applied.q ? `search "${applied.q}"` : "all services");
+  const rowsInScope = data.rows.length;
+  const isEmpty = rowsInScope === 0;
+
   const copyBrief = async () => {
+    if (isEmpty) {
+      setError("Nothing to copy: no data for these filters.");
+      return;
+    }
     const lines = [
-      `Morning brief — ${initial.meta.dateFrom} to ${initial.meta.dateTo}`,
+      `Morning brief — ${scopedLabel} · ${humanRange(scopedFrom, scopedTo)}`,
       data.insights.length
         ? data.insights
             .map(
@@ -158,9 +203,9 @@ export default function Dashboard({ initial, filter }: Props) {
                 `Look first: ${i.kind === "degrading" ? i.service : ""} is getting worse since ${i.kind === "degrading" ? fmtDate(i.since) : ""} (error rate ${i.kind === "degrading" ? fmtPct(i.errorRateBefore) : ""} → ${i.kind === "degrading" ? fmtPct(i.errorRateNow) : ""}, p95 ${i.kind === "degrading" ? `${Math.round(i.p95Before)} → ${Math.round(i.p95Now)} ms` : ""}).`,
             )
             .join("\n")
-        : "No service is getting worse.",
-      `Period: error rate ${fmtPct(data.summary.errorRate)}, latency ${data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}, spend ${fmtMoney(data.summary.cost)}.`,
-      `Data: ${data.meta.cleanRows} of ${data.meta.rawRows} rows used. See the on-page data-quality note for fixes.`,
+        : "No service in scope is getting worse.",
+      `Period (${scopedLabel}): error rate ${fmtPct(data.summary.errorRate)}, latency ${data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}, spend ${fmtMoney(data.summary.cost)}.`,
+      `Data: ${rowsInScope} rows in scope (${initial.meta.cleanRows} of ${initial.meta.rawRows} rows used overall). See the on-page data-quality note for fixes.`,
     ];
     try {
       await navigator.clipboard.writeText(lines.join("\n\n"));
@@ -184,7 +229,29 @@ export default function Dashboard({ initial, filter }: Props) {
     return parts.join(" · ");
   };
 
+  const qualityDetails = data.quality.map((issue, i) => {
+    switch (issue.type) {
+      case "duplicate-removed":
+        return `${issue.date} · ${issue.service} (removed)`;
+      case "reattributed":
+        return `${issue.date} · ${issue.from} → ${issue.to}`;
+      case "unattributed-row":
+        return `${issue.date} · ${issue.service} (unattributed)`;
+      case "missing-p95":
+        return `${issue.date} · ${issue.service} (no p95 reading)`;
+      case "negative-cost":
+        return `${issue.date} · ${issue.service} · ${issue.region} · ${fmtMoney(issue.amount)}`;
+      case "name-normalised":
+        return `${issue.date} · ${issue.from} → ${issue.to}`;
+      case "non-positive-p95":
+        return `${issue.date} · ${issue.service} · ${issue.region} · ${issue.amount} ms`;
+      default:
+        return "";
+    }
+  });
+
   const degraded = data.insights.filter((i) => i.kind === "degrading");
+  const evaluatedServices = data.services.filter((s) => s.days > 0).map((s) => s.service);
 
   return (
     <div className="shell">
@@ -194,9 +261,7 @@ export default function Dashboard({ initial, filter }: Props) {
       <header className="topbar">
         <div>
           <p className="eyebrow">Service usage</p>
-          <h1 id="content" tabIndex={-1}>
-            Morning brief
-          </h1>
+          <h1>Morning brief</h1>
           <p className="subtitle">
             {initial.meta.dateFrom} → {initial.meta.dateTo} · {fmtInt(initial.meta.cleanRows)} observations · {initial.meta.services.length} services
           </p>
@@ -205,290 +270,371 @@ export default function Dashboard({ initial, filter }: Props) {
           <Button type="button" onClick={copyBrief} pendingAnnouncement="Copying brief">
             {copied ? "Copied" : "Copy morning brief"}
           </Button>
-          <Button type="button" onClick={toggleTheme} pendingAnnouncement="Switching theme">
-            {theme === "dark" ? "Light" : "Dark"} theme
+          <Button
+            type="button"
+            onClick={toggleTheme}
+            pendingAnnouncement="Switching theme"
+            aria-pressed={theme === "light"}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? "Light theme" : "Dark theme"}
           </Button>
         </div>
       </header>
 
-      <section className="alert" aria-live="polite">
-        {degraded.length > 0 ? (
-          degraded.map((insight) =>
-            insight.kind === "degrading" ? (
-              <div key={insight.service} className="alert-card">
-                <h2>
-                  <span className="alert-dot" aria-hidden="true" />
-                  {insight.service} is getting worse
-                </h2>
-                <p>
-                  Error rate {fmtPct(insight.errorRateBefore)} → {fmtPct(insight.errorRateNow)}, p95 {Math.round(insight.p95Before)} →
-                  {" "}
-                  {Math.round(insight.p95Now)} ms, first seen {fmtDate(insight.since)} ({insight.worseDays} of the last 7 days worse).
-                </p>
-              </div>
-            ) : null,
-          )
+      <main id="content" tabIndex={-1}>
+        {isEmpty ? (
+          <section className="empty-state" aria-live="polite">
+            <h2>No data for these filters</h2>
+            <p>
+              Nothing matches {scopedLabel} between {fmtDate(scopedFrom)} and {fmtDate(scopedTo)}. Try clearing the search or widening the dates.
+            </p>
+            <Button type="button" onClick={resetFilters} pendingAnnouncement="Clearing filters">
+              Clear filters
+            </Button>
+          </section>
         ) : (
-          <div className="alert-card is-ok">
-            <h2>No service is getting worse</h2>
-            <p>Every service is within its recent baseline for error rate and latency.</p>
-          </div>
+          <>
+            <section className="alert" aria-live="polite">
+              {degraded.length > 0 ? (
+                degraded.map((insight) =>
+                  insight.kind === "degrading" ? (
+                    <div key={insight.service} className="alert-card">
+                      <h2>
+                        <span className="alert-dot" aria-hidden="true" />
+                        {insight.service} is getting worse
+                      </h2>
+                      <p>
+                        Error rate {fmtPct(insight.errorRateBefore)} → {fmtPct(insight.errorRateNow)}, p95 {Math.round(insight.p95Before)} →
+                        {" "}
+                        {Math.round(insight.p95Now)} ms. p95 above 1.25× its median for {insight.worseDays} consecutive days from{" "}
+                        {fmtDate(insight.since)}.
+                      </p>
+                      {filterActive ? (
+                        <p className="alert-scope">
+                          Latest 7 days of data, all services — not affected by the filters below.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null,
+                )
+              ) : (
+                <div className="alert-card is-ok">
+                  <h2>No service in scope is getting worse</h2>
+                  <p>
+                    {evaluatedServices.length > 0
+                      ? `${evaluatedServices.join(", ")} ${evaluatedServices.length === 1 ? "is" : "are"} within ${
+                          evaluatedServices.length === 1 ? "its" : "their"
+                        } recent baseline for error rate and latency.`
+                      : "Every service is within its recent baseline for error rate and latency."}
+                  </p>
+                  {filterActive ? (
+                    <p className="alert-scope">
+                      Latest 7 days of data, all services — not affected by the filters below.
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </section>
+
+            <section className="kpis" aria-label="Headline numbers">
+              <article className="kpi">
+                <h2>Error rate</h2>
+                <p className="kpi-value mono">{fmtPct(data.summary.errorRate)}</p>
+                <p className="kpi-delta">{fmtDelta(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}</p>
+              </article>
+              <article className="kpi">
+                <h2>Latency (median p95)</h2>
+                <p className="kpi-value mono">{data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}</p>
+                <p className="kpi-delta">{fmtDelta(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}</p>
+              </article>
+              <article className="kpi">
+                <h2>Spend</h2>
+                <p className="kpi-value mono">{fmtMoney(data.summary.cost)}</p>
+                <p className="kpi-delta">{fmtDelta(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}</p>
+              </article>
+            </section>
+          </>
         )}
-      </section>
 
-      <section className="kpis" aria-label="Headline numbers">
-        <article className="kpi">
-          <h2>Error rate</h2>
-          <p className="kpi-value mono">{fmtPct(data.summary.errorRate)}</p>
-          <p className="kpi-delta">{fmtDelta(data.summary.delta.errorRate, (n) => `${(n * 100).toFixed(2)} pp`)}</p>
-        </article>
-        <article className="kpi">
-          <h2>Latency (median p95)</h2>
-          <p className="kpi-value mono">{data.summary.p95Median === null ? "—" : `${Math.round(data.summary.p95Median)} ms`}</p>
-          <p className="kpi-delta">{fmtDelta(data.summary.delta.p95Median, (n) => `${(n * 100).toFixed(0)}%`)}</p>
-        </article>
-        <article className="kpi">
-          <h2>Spend</h2>
-          <p className="kpi-value mono">{fmtMoney(data.summary.cost)}</p>
-          <p className="kpi-delta">{fmtDelta(data.summary.delta.spend, (n) => `${(n * 100).toFixed(1)}%`)}</p>
-        </article>
-      </section>
-
-      <form
-        className="filters"
-        role="search"
-        aria-label="Filter services"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setLoading(true);
-        }}
-      >
-        <div className="field">
-          <label htmlFor="service-label">Service</label>
-          <Select
-            value={currentService || null}
-            onValueChange={(value) => push({ service: typeof value === "string" && value ? value : null })}
-            placeholder="All services"
-          >
-            <span id="service-label" className="sr-only">
+        <form
+          className="filters"
+          role="search"
+          aria-label="Filter services"
+          onSubmit={(e) => {
+            e.preventDefault();
+            patch({ q: searchInput.trim() || null, from: fromInput || null, to: toInput || null });
+          }}
+        >
+          <div className="field">
+            <span id="service-label" className="field-label">
               Service
             </span>
-            <SelectTrigger aria-labelledby="service-label">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="">All services</SelectItem>
-              {services.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {s}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <Select
+              value={applied.service}
+              onValueChange={(value) => patch({ service: typeof value === "string" && value ? value : null })}
+              placeholder="All services"
+            >
+              <SelectTrigger aria-labelledby="service-label">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">All services</SelectItem>
+                {services.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="search">Search</label>
+            <input
+              id="search"
+              type="search"
+              value={searchInput}
+              placeholder="Name or region"
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                patch({ q: e.target.value.trim() || null });
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="from">From</label>
+            <input
+              id="from"
+              type="date"
+              value={fromInput}
+              min={initial.meta.dateFrom}
+              max={initial.meta.dateTo}
+              onChange={(e) => {
+                setFromInput(e.target.value);
+                if (e.target.value) patch({ from: e.target.value });
+              }}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="to">To</label>
+            <input
+              id="to"
+              type="date"
+              value={toInput}
+              min={initial.meta.dateFrom}
+              max={initial.meta.dateTo}
+              onChange={(e) => {
+                setToInput(e.target.value);
+                if (e.target.value) patch({ to: e.target.value });
+              }}
+            />
+          </div>
+          <div className="field field-actions">
+            <Button type="button" onClick={resetFilters} pendingAnnouncement="Clearing filters">
+              Reset
+            </Button>
+          </div>
+          {loading ? <p aria-live="polite">Updating…</p> : null}
+          {error ? (
+            <p role="alert" className="error">
+              {error}{" "}
+              <button type="button" className="retry-btn" onClick={() => void fetchData(applied)}>
+                Retry
+              </button>
+            </p>
+          ) : null}
+        </form>
+
+        <div className="quality-row">
+          <p className="quality">{qualityText()}</p>
+          {qualityDetails.length > 0 ? (
+            <details className="quality-details">
+              <summary>What was fixed</summary>
+              <ul>
+                {qualityDetails.map((text, i) => (
+                  <li key={i} className="mono">{text}</li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </div>
 
-        <div className="field">
-          <label htmlFor="search">Search</label>
-          <input
-            id="search"
-            type="search"
-            value={searchInput}
-            placeholder="Name or region"
-            onChange={(e) => setSearchInput(e.target.value)}
-            onBlur={() => push({ q: searchInput.trim() || null })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                push({ q: searchInput.trim() || null });
-              }
-            }}
-          />
-        </div>
-
-        <div className="field">
-          <label htmlFor="from">From</label>
-          <input
-            id="from"
-            type="date"
-            value={fromInput}
-            min={initial.meta.dateFrom}
-            max={initial.meta.dateTo}
-            onChange={(e) => {
-              setFromInput(e.target.value);
-              if (e.target.value) push({ from: e.target.value });
-            }}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="to">To</label>
-          <input
-            id="to"
-            type="date"
-            value={toInput}
-            min={initial.meta.dateFrom}
-            max={initial.meta.dateTo}
-            onChange={(e) => {
-              setToInput(e.target.value);
-              if (e.target.value) push({ to: e.target.value });
-            }}
-          />
-        </div>
-        <div className="field field-apply">
-          <Button
-            type="button"
-            onClick={() => push({ q: searchInput.trim() || null, from: fromInput || null, to: toInput || null })}
-            pendingAnnouncement="Applying filters"
-          >
-            Apply
-          </Button>
-          <Button
-            type="button"
-            onClick={() => {
-              setSearchInput("");
-              setFromInput(initial.meta.dateFrom);
-              setToInput(initial.meta.dateTo);
-              push({ service: null, q: null, from: null, to: null });
-            }}
-            pendingAnnouncement="Clearing filters"
-          >
-            Reset
-          </Button>
-        </div>
-        {loading ? <p aria-live="polite">Updating…</p> : null}
-        {error ? (
-          <p role="alert" className="error">
-            {error}
-          </p>
+        {!isEmpty ? (
+          <section className="table-wrap" aria-labelledby="services-heading">
+            <h2 id="services-heading" className="sr-only">
+              Services
+            </h2>
+            <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="services-heading">
+              <table>
+                <caption className="sr-only">
+                  Per-service usage for the selected period, worst first
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Service</th>
+                    <th scope="col">Requests</th>
+                    <th scope="col">Errors</th>
+                    <th scope="col">Error rate</th>
+                    <th scope="col">p95 latency</th>
+                    <th scope="col">Spend</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">
+                      <span className="sr-only">Trend</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.services.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="empty">
+                        No services match these filters. Try clearing the search or widening the dates.
+                      </td>
+                    </tr>
+                  ) : (
+                    data.services.map((svc) => {
+                      const isOpen = expanded.has(svc.service);
+                      const toggle = () =>
+                        setExpanded((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(svc.service)) next.delete(svc.service);
+                          else next.add(svc.service);
+                          return next;
+                        });
+                      const own = data.rows.filter((r) => r.service === svc.service);
+                      const errFirst = own[0]?.requests ? own[0].errors / own[0].requests : null;
+                      const errLastRow = own[own.length - 1];
+                      const errLast = errLastRow && errLastRow.requests > 0 ? errLastRow.errors / errLastRow.requests : null;
+                      const onset = svc.insight.kind === "degrading" ? svc.insight.since : undefined;
+                      return (
+                        <Fragment key={svc.service}>
+                          <tr data-status={svc.status}>
+                            <th scope="row">
+                              <span className="svc-name">{svc.service}</span>
+                              <span className="svc-region mono">{svc.region}</span>
+                            </th>
+                            <td className="mono">{fmtInt(svc.requests)}</td>
+                            <td className="mono">{fmtInt(svc.errors)}</td>
+                            <td className="mono">{fmtPct(svc.errorRate)}</td>
+                            <td className="mono">{svc.p95Median === null ? "—" : `${Math.round(svc.p95Median)} ms`}</td>
+                            <td className="mono">{fmtMoney(svc.cost)}</td>
+                            <td>
+                              <span className={`badge badge-${svc.status}`}>{svc.status === "degrading" ? "Getting worse" : "Steady"}</span>
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="trend-btn"
+                                onClick={toggle}
+                                aria-expanded={isOpen}
+                                aria-controls={`trend-${svc.service}`}
+                                aria-label={`${isOpen ? "Hide" : "Show"} trend for ${svc.service}`}
+                              >
+                                {isOpen ? "Hide trend" : "Show trend"}
+                              </button>
+                            </td>
+                          </tr>
+                          {isOpen ? (
+                            <tr className="trend-row">
+                              <td colSpan={8}>
+                                <div id={`trend-${svc.service}`} className="trend-grid">
+                                  <figure>
+                                    <figcaption>
+                                      Error rate by day
+                                      {errFirst !== null && errLast !== null ? (
+                                        <span className="spark-values mono">
+                                          {" "}
+                                          {fmtPct(errFirst)} → {fmtPct(errLast)}
+                                        </span>
+                                      ) : null}
+                                      <span className="spark-dates mono">
+                                        {" "}
+                                        {own[0] ? fmtDate(own[0].date) : ""} – {errLastRow ? fmtDate(errLastRow.date) : ""}
+                                      </span>
+                                    </figcaption>
+                                    <Sparkline
+                                      rows={own}
+                                      field="errorRate"
+                                      onset={onset}
+                                      label={`${svc.service} error rate, ${own[0]?.date ?? ""} to ${errLastRow?.date ?? ""}: ${errFirst !== null ? fmtPct(errFirst) : "—"} to ${errLast !== null ? fmtPct(errLast) : "—"}${onset ? `, worse since ${onset}` : ""}`}
+                                    />
+                                  </figure>
+                                  <figure>
+                                    <figcaption>
+                                      p95 latency by day
+                                      {own[0]?.p95Ms !== null && errLastRow?.p95Ms != null ? (
+                                        <span className="spark-values mono">
+                                          {" "}
+                                          {own[0]!.p95Ms} → {errLastRow!.p95Ms} ms
+                                        </span>
+                                      ) : null}
+                                      <span className="spark-dates mono">
+                                        {" "}
+                                        {own[0] ? fmtDate(own[0].date) : ""} – {errLastRow ? fmtDate(errLastRow.date) : ""}
+                                      </span>
+                                    </figcaption>
+                                    <Sparkline
+                                      rows={own}
+                                      field="p95"
+                                      onset={onset}
+                                      label={`${svc.service} p95 latency, ${own[0]?.date ?? ""} to ${errLastRow?.date ?? ""}: ${own[0]?.p95Ms ?? "—"} to ${errLastRow?.p95Ms ?? "—"} ms${onset ? `, worse since ${onset}` : ""}`}
+                                    />
+                                  </figure>
+                                </div>
+                              </td>
+                            </tr>
+                          ) : null}
+                        </Fragment>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         ) : null}
-      </form>
 
-      <p className="quality">{qualityText()}</p>
-
-      <section className="table-wrap" aria-labelledby="services-heading">
-        <h2 id="services-heading" className="sr-only">
-          Services
-        </h2>
-        <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="services-heading">
-          <table>
-            <caption className="sr-only">
-              Per-service usage for the selected period, worst first
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Service</th>
-                <th scope="col">Requests</th>
-                <th scope="col">Errors</th>
-                <th scope="col">Error rate</th>
-                <th scope="col">p95 latency</th>
-                <th scope="col">Spend</th>
-                <th scope="col">Status</th>
-                <th scope="col">
-                  <span className="sr-only">Trend</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.services.length === 0 ? (
+        <details className="raw-details">
+          <summary>All rows ({data.rows.length})</summary>
+          <div className="raw-scroll" tabIndex={0} role="region" aria-label="All daily rows">
+            <table className="raw-table">
+              <thead>
                 <tr>
-                  <td colSpan={8} className="empty">
-                    No services match these filters. Try clearing the search or widening the dates.
-                  </td>
+                  <th scope="col">Date</th>
+                  <th scope="col">Service</th>
+                  <th scope="col">Region</th>
+                  <th scope="col">Requests</th>
+                  <th scope="col">Errors</th>
+                  <th scope="col">Error rate</th>
+                  <th scope="col">p95</th>
+                  <th scope="col">Cost</th>
                 </tr>
-              ) : (
-                data.services.map((svc) => {
-                  const isOpen = expanded.has(svc.service);
-                  const toggle = () =>
-                    setExpanded((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(svc.service)) next.delete(svc.service);
-                      else next.add(svc.service);
-                      return next;
-                    });
-                  return (
-                    <Fragment key={svc.service}>
-                      <tr data-status={svc.status}>
-                        <th scope="row">
-                          <span className="svc-name">{svc.service}</span>
-                          <span className="svc-region mono">{svc.region}</span>
-                        </th>
-                        <td className="mono">{fmtInt(svc.requests)}</td>
-                        <td className="mono">{fmtInt(svc.errors)}</td>
-                        <td className="mono">{fmtPct(svc.errorRate)}</td>
-                        <td className="mono">{svc.p95Median === null ? "—" : `${Math.round(svc.p95Median)} ms`}</td>
-                        <td className="mono">{fmtMoney(svc.cost)}</td>
-                        <td>
-                          <span className={`badge badge-${svc.status}`}>{svc.status === "degrading" ? "Getting worse" : "Steady"}</span>
-                        </td>
-                        <td>
-                          <button type="button" className="trend-btn" onClick={toggle} aria-expanded={isOpen} aria-controls={`trend-${svc.service}`}>
-                            {isOpen ? "Hide trend" : "Show trend"}
-                          </button>
-                        </td>
-                      </tr>
-                      {isOpen ? (
-                        <tr className="trend-row">
-                          <td colSpan={8}>
-                            <div id={`trend-${svc.service}`} className="trend-grid">
-                              <figure>
-                                <figcaption>Error rate by day</figcaption>
-                                <Sparkline rows={data.rows.filter((r) => r.service === svc.service)} field="errorRate" />
-                              </figure>
-                              <figure>
-                                <figcaption>p95 latency by day</figcaption>
-                                <Sparkline rows={data.rows.filter((r) => r.service === svc.service)} field="p95" />
-                              </figure>
-                            </div>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody>
+                {data.rows.map((r) => (
+                  <tr key={`${r.date}-${r.service}`}>
+                    <td className="mono">{r.date}</td>
+                    <td>{r.service}</td>
+                    <td className="mono">{r.region}</td>
+                    <td className="mono">{fmtInt(r.requests)}</td>
+                    <td className="mono">{fmtInt(r.errors)}</td>
+                    <td className="mono">{fmtPct(r.requests > 0 ? r.errors / r.requests : 0)}</td>
+                    <td className="mono">{r.p95Ms === null ? "—" : `${r.p95Ms} ms`}</td>
+                    <td className="mono">{fmtMoney(r.costUsd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
 
-      <details className="raw-details">
-        <summary>All rows ({data.rows.length})</summary>
-        <div className="raw-scroll" tabIndex={0} role="region" aria-label="All daily rows">
-          <table className="raw-table">
-            <thead>
-              <tr>
-                <th scope="col">Date</th>
-                <th scope="col">Service</th>
-                <th scope="col">Region</th>
-                <th scope="col">Requests</th>
-                <th scope="col">Errors</th>
-                <th scope="col">Error rate</th>
-                <th scope="col">p95</th>
-                <th scope="col">Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((r) => (
-                <tr key={`${r.date}-${r.service}`}>
-                  <td className="mono">{r.date}</td>
-                  <td>{r.service}</td>
-                  <td className="mono">{r.region}</td>
-                  <td className="mono">{fmtInt(r.requests)}</td>
-                  <td className="mono">{fmtInt(r.errors)}</td>
-                  <td className="mono">{fmtPct(r.requests > 0 ? r.errors / r.requests : 0)}</td>
-                  <td className="mono">{r.p95Ms === null ? "—" : `${r.p95Ms} ms`}</td>
-                  <td className="mono">{fmtMoney(r.costUsd)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
-
-      <footer className="foot">
-        <p>
-          Source: <span className="mono">data/service-usage.json</span> · API: <span className="mono">/api/usage</span>
-        </p>
-      </footer>
+        <footer className="foot">
+          <p>
+            Source: <span className="mono">data/service-usage.json</span> · API: <span className="mono">/api/usage</span>
+          </p>
+        </footer>
+      </main>
     </div>
   );
 }

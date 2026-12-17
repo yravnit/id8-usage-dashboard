@@ -227,14 +227,16 @@ function addDays(date: string, days: number): string {
 }
 
 function periodDelta(rows: UsageRow[], from: string, to: string): PeriodDelta {
-  const span = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+  const span = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
+  if (span <= 0) return { errorRate: null, p95Median: null, spend: null, priorDays: 0 };
   const priorTo = addDays(from, -1);
   const priorFrom = addDays(priorTo, -(span - 1));
   const prior = summarize(rows.filter((r) => r.date >= priorFrom && r.date <= priorTo));
   const current = summarize(rows.filter((r) => r.date >= from && r.date <= to));
   const rel = (now: number, before: number) => (before === 0 ? null : now / before - 1);
   return {
-    errorRate: prior.errorRate > 0 ? rel(current.errorRate, prior.errorRate) : null,
+    // Percentage-point change: an absolute difference of rates, not a ratio.
+    errorRate: prior.requests > 0 && current.requests > 0 ? current.errorRate - prior.errorRate : null,
     p95Median:
       current.p95Median !== null && prior.p95Median ? rel(current.p95Median, prior.p95Median) : null,
     spend: prior.cost !== 0 ? rel(current.cost, prior.cost) : null,
@@ -305,7 +307,13 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
   });
 
   const summary = summarize(filtered);
-  const prior = periodDelta(rows, fromFilter ?? dateFrom, toFilter ?? dateTo);
+  // Prior period uses the same service/search filter; only the date window moves.
+  const scopedRows = rows.filter((row) => {
+    if (serviceFilter && row.service !== serviceFilter) return false;
+    if (selectedServices && !selectedServices.includes(row.service)) return false;
+    return true;
+  });
+  const prior = periodDelta(scopedRows, fromFilter ?? dateFrom, toFilter ?? dateTo);
 
   const serviceSummaries: ServiceSummary[] = services
     .filter((s) => !serviceFilter || s === serviceFilter)
@@ -314,7 +322,9 @@ export function buildDashboard(raw: unknown, filter?: { service?: string | null;
       const own = filtered.filter((r) => r.service === service);
       const all = rows.filter((r) => r.service === service);
       const region = regions.find((r) => r.service === service)?.region ?? "";
-      const insight = worseInsight(all, service, region);
+      // Degradation is a dataset-level judgement (latest 7 days of data), but a
+      // service with no rows in the selected window never gets a badge.
+      const insight = own.length > 0 ? worseInsight(all, service, region) : ({ kind: "none" } as Insight);
       const s = summarize(own);
       return {
         service,

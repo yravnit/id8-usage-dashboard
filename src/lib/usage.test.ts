@@ -122,3 +122,24 @@ test("rule-based re-attribution works on a synthetic mislabelled row", () => {
   assert.ok(issues.some((i) => i.type === "reattributed" && i.date === "2026-11-01" && i.to === "beta"));
   assert.equal(rows.filter((r) => r.date === "2026-11-01" && r.service === "beta").length, 1);
 });
+
+test("error-rate delta is a percentage-point difference, scoped to the service filter", () => {
+  const all = buildDashboard(raw, { from: "2026-10-17", to: "2026-10-30" });
+  const delta = all.summary.delta.errorRate;
+  assert.ok(delta !== null && delta > 0 && delta < 0.01, `expected a small pp change, got ${delta}`);
+
+  const reports = buildDashboard(raw, { service: "reports", from: "2026-10-17", to: "2026-10-30" });
+  // reports is steady: its own delta must differ from the fleet-wide one.
+  assert.notEqual(reports.summary.delta.errorRate, all.summary.delta.errorRate);
+  assert.ok(reports.summary.delta.errorRate !== null && Math.abs(reports.summary.delta.errorRate) < 0.002);
+});
+
+test("inverted date range yields no rows, no deltas and no degrading badge", () => {
+  const data = buildDashboard(raw, { from: "2026-10-30", to: "2026-10-01" });
+  assert.equal(data.rows.length, 0);
+  assert.equal(data.summary.delta.errorRate, null);
+  assert.equal(data.summary.delta.p95Median, null);
+  assert.equal(data.summary.delta.spend, null);
+  assert.ok(data.services.every((s) => s.status === "steady"));
+  assert.deepEqual(data.insights, []);
+});

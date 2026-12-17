@@ -1,6 +1,6 @@
 # HANDOFF
 
-**State:** Done. T1–T8 complete; code pushed to the public repo below.
+**State:** T9 done. All reviewed findings fixed and the UI restyled to the sampled design language; pushed to the public repo.
 
 ## Decisions
 
@@ -20,6 +20,8 @@
 | D13 | Run command | `npm install` once, then `npm run dev` on http://localhost:3000. API reads the JSON on the server; no database or build-data step |
 | D14 | Colour mode | Dark by default with a light toggle that remembers the choice; both themes polished and contrast-checked |
 | D15 | Repository | Public `yravnit/id8-usage-dashboard`; one commit per ticket with the ticket ID in the subject; push after T7 verification |
+| D16 | Post-review fixes (T9) | Applied filter held in component state and every control patches it; error-rate delta shown in percentage points and computed from the same service/search filter as the headline numbers; alert, badges, brief copy and quality strip state their scope; empty results get one explicit empty state; dates fetch on change, search debounces, Apply removed; sparklines carry dates, values, onset marker and screen-reader text; tertiary text and steady badge meet WCAG AA in both themes; service table becomes cards below 640px; skip link targets `<main>`; theme toggle uses `aria-pressed`; trend buttons named per service |
+| D17 | Look (revised) | Sampled t3.chat live on 2026-12-17 (earlier attempts returned HTTP 429): deep plum canvas `#21141e`, foreground `#f9f8fb`, primary berry `#a3004c`, card/badge surfaces as translucent white/pink washes, pill chips and 6–8px radius buttons, Proxima Nova type stack (system sans fallback), Berkeley Mono stack for numerals. Light canvas `#f2e1f4`. Design language copied; name not used in shipped copy |
 
 ## Open questions
 
@@ -47,6 +49,7 @@ None.
 | T6 | Stretch slice — expandable per-service trend (daily error rate and p95) | T4 | T7 | done | Expanding a row shows its daily series matching the data layer; covered by a test |
 | T7 | [blocker] Polish + verification: loading/empty/error states, keyboard and a11y, MWG cross-check, browser screenshots | T4, T5, T6 | T8 | done | Checklist in log with evidence; clean console |
 | T8 | README, final HANDOFF, public GitHub repo, commit per ticket | T7 | — | done | Public URL opens; README steps work from a clean clone |
+| T9 | Post-review fixes + restyle: filter state model, delta units/scope, empty states, brief scope, mobile cards, contrast, sparkline text, sampled design language | T8 | — | done | `npm test` + build pass; browser sweep at 320/390/768/1280px shows composing filters, correct picker label, scoped deltas, AA tertiary text |
 
 ## Work log
 
@@ -58,3 +61,4 @@ None.
 | 2026-12-17 | T7 | Browser pass: screenshots at 320/390/768/1280px (dark + light); service/search/date filters, trend expand, reset exercised via CDP; keyboard Tab shows 2px solid focus outline; mono numerals switched to system stack (Geist Mono rendered spaced digits); table header cells left-aligned; D5 row removed | Console clean except favicon 404 (fixed with `icon.svg`); `npm test` 10/10; `npm run build` pass |
 | 2026-12-17 | T8 | README written (run steps, rough edges + handling, one thing to change); per-ticket commits T1–T4; T5/T6 landed inside the T4 slice files | git log T1 f273c8f, T2 5560863, T3 2332465, T4 8458118 |
 | 2026-12-17 | T8 | Public repo created and pushed; `gh repo view` confirms PUBLIC, default branch `main` | https://github.com/yravnit/id8-usage-dashboard |
+| 2026-12-17 | T9 | Post-review fixes: single applied-filter state (filters compose, picker label correct, URL commits only after a successful fetch); error-rate delta is a percentage-point difference scoped to service/search; period deltas computed on the scoped set; empty results show one explicit empty state and inverted ranges never badge; alert states its scope and evaluation set; copied brief carries scope and rows-in-scope; search debounces 300ms, Apply removed, dead submit handler replaced; quality strip expands to per-issue rows; sparklines carry dates, first→last values, dashed onset marker and screen-reader labels; tertiary text and steady badge meet WCAG AA (dark 7.7:1, light 5.5:1, computed); steady badge neutral; services become cards below 640px; skip link targets `<main>`; theme toggle uses `aria-pressed`; trend buttons named per service. Restyle sampled live: plum `#21141e`/`#f2e1f4`, berry `#a3004c`, translucent surfaces, pill controls, Proxima/Berkeley stacks | `npm test` 12/12; `npx tsc --noEmit` clean; `npm run build` pass; browse sweep: `?service=search&from=2026-10-17` composes with picker "search" and +1.16 pp delta; `q=zzz` and inverted range show empty state, no badges; 390px cards; dark trend onset markers confirmed |
